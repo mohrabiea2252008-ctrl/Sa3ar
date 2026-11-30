@@ -1,0 +1,24 @@
+name: sa3ar
+description: Sa3ar, an Egyptian multi-store price tracker that compares stores by the real final price.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  html: ^0.15.4
+  shared_preferences: ^2.2.3
+  webview_flutter: ^4.9.0
+  url_launcher: ^6.3.0
+  cached_network_image: ^3.4.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
