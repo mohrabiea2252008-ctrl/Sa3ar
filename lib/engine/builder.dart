@@ -1,4 +1,6 @@
-///made by rabiea and jo 
+// PC builder: reads specs from store titles, checks compatibility, auto-builds to a
+// budget, and works out whether buying from one store or splitting the cart is cheaper.
+// Pure Dart (no Flutter), so every rule here is unit-tested.
 import 'dart:math' as math;
 
 import 'core.dart';
@@ -421,6 +423,23 @@ const Map<BuildUse, List<Slot>> _upgradeOrder = {
   ],
 };
 
+/// Workstation / data-centre / very old cards: wrong for a gaming build.
+final RegExp _notGamingGpu = RegExp(
+  r'quadro|firepro|\btesla\b|radeon pro|\bwx\s?\d{4}\b|\brtx\s?a\d{4}\b|\bgt\s?(?:710|730|1030)\b|\bgtx\s?(?:6|7|9)\d0\b',
+  caseSensitive: false,
+);
+
+/// A PSU we would put in someone's PC: an 80 PLUS rating or a known brand.
+final RegExp _goodPsu = RegExp(
+  r'80\s?\+|80\s?plus|bronze|gold|platinum|titanium|corsair|seasonic|cooler\s?master|be quiet|thermaltake|\bmsi\b|gigabyte|aorus|antec|evga|\bxpg\b|deepcool|\bfsp\b|super\s?flower|nzxt|lian\s?li|\basus\b|\brog\b|montech|silverstone|chieftec|\barctic\b',
+  caseSensitive: false,
+);
+
+/// Gaming PSUs stay in a sensible 550-750 W band (more only if the parts need it);
+/// other builds may go a little higher but never absurdly oversized.
+int maxPsuWatts(BuildUse use, int recommended) =>
+    math.max(use == BuildUse.gaming ? 750 : 850, recommended + 100);
+
 /// Fills every slot with compatible in-stock parts and keeps the total at or under [budget].
 /// Steps: (1) only CPUs that have a matching board and RAM in stock, so no slot dead-ends;
 /// (2) each slot gets its budget share; (3) while over budget, the part furthest over its share
@@ -432,17 +451,27 @@ Map<Slot, Product> autoBuild(
   BuildUse use,
 ) {
   final w = _weights[use]!;
+  bool suitable(Slot s, Product p) => switch (s) {
+    Slot.gpu => use != BuildUse.gaming || !_notGamingGpu.hasMatch(p.name),
+    Slot.psu => _goodPsu.hasMatch(p.name),
+    _ => true,
+  };
   final pools = {
     for (final s in Slot.values)
-      s: [
-        for (final p in catalog)
-          if (p.category == slotCategory[s] && cheapest(p) != null) p,
-      ]..sort((a, b) => cheapest(a)!.compareTo(cheapest(b)!)),
+      s: () {
+        final all = [
+          for (final p in catalog)
+            if (p.category == slotCategory[s] && cheapest(p) != null) p,
+        ]..sort((a, b) => cheapest(a)!.compareTo(cheapest(b)!));
+        final good = all.where((p) => suitable(s, p)).toList();
+        // Only fall back to the rest if the catalog has nothing suitable at all.
+        return good.isEmpty ? all : good;
+      }(),
   };
   double price(Product p) => cheapest(p)!;
   final wantRam = use == BuildUse.security ? 32 : 16;
 
-  bool fits(Slot s, Product p, Map<Slot, Product> b) {
+  bool fits(Slot s, Product p, Map<Slot, Product> b, {bool capPsu = true}) {
     final sp = specOf(s, p);
     final cpu = b[Slot.cpu], board = b[Slot.motherboard];
     switch (s) {
@@ -463,8 +492,13 @@ Map<Slot, Product> autoBuild(
       case Slot.storage:
         return (sp.gb ?? 0) >= 240;
       case Slot.psu:
-        return (sp.psuWatts ?? 0) >=
-            recommendedPsu(systemWatts({...b}..remove(Slot.psu)));
+        final rec = recommendedPsu(systemWatts({...b}..remove(Slot.psu)));
+        final pw = sp.psuWatts ?? 0;
+        // Preferred band: 550 W floor for gaming and no oversizing. The
+        // fallback (capPsu: false) only needs to cover what the parts draw.
+        if (!capPsu) return pw >= rec;
+        return pw >= math.max(rec, use == BuildUse.gaming ? 550 : 0) &&
+            pw <= maxPsuWatts(use, rec);
       case Slot.pcCase:
         final g = b[Slot.gpu];
         return g == null ||
@@ -485,10 +519,18 @@ Map<Slot, Product> autoBuild(
     }
   }
 
-  List<Product> options(Slot s, Map<Slot, Product> b) => [
-    for (final p in pools[s]!)
-      if (fits(s, p, b)) p,
-  ];
+  List<Product> options(Slot s, Map<Slot, Product> b) {
+    final ok = [
+      for (final p in pools[s]!)
+        if (fits(s, p, b)) p,
+    ];
+    if (ok.isNotEmpty || s != Slot.psu) return ok;
+    // No sensibly sized PSU in stock: a bigger one beats an empty slot.
+    return [
+      for (final p in pools[s]!)
+        if (fits(s, p, b, capPsu: false)) p,
+    ];
+  }
 
   // (1) Platform: CPU + board + RAM that work together, cheapest complete set per CPU.
   final platforms = <(Product, Product, Product)>[];

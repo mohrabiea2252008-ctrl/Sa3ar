@@ -1,4 +1,14 @@
-///made by rabiea and jo 
+// Live price fetching, built for speed and reliability.
+// - Cached prices show instantly; every store refreshes in parallel and the list
+//   updates as each store answers (no waiting for the slowest one).
+// - Requests retry with backoff (429/5xx/timeouts), are limited per store (polite, fewer bans)
+//   and bot-check pages are detected so the WebView takes over.
+// - OUT-OF-STOCK items are detected from text, CSS classes, schema.org, JSON flags and
+//   disabled buy buttons, and are dropped before anything reaches the UI or the cache.
+// - Each store has its own cache entry (72 h) so one bad store never wipes the rest.
+// - Shopify and WooCommerce stores are read through their fast JSON endpoints.
+// - Other sites are parsed in a background isolate so the UI never freezes.
+// - A hidden WebView is only used when a page needs JavaScript or blocks plain requests.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show HttpClient;
@@ -59,7 +69,7 @@ bool looksBlocked(String body) =>
 
 class HttpFetcher implements PageFetcher {
   static const ua =
-      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
+      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
   static final http.Client _client = IOClient(
     HttpClient()
       ..connectionTimeout = const Duration(seconds: 10)
@@ -70,6 +80,37 @@ class HttpFetcher implements PageFetcher {
   static final Map<String, Pool> _hosts =
       {}; // each website separately (polite: 4 at a time)
   static const _retryable = {408, 425, 429, 500, 502, 503, 504};
+
+  // Polite pacing per website: 0 ms until a site says "too many requests" (429),
+  // then requests to it are spaced out (doubling up to 6 s) and relax again on success.
+  static final Map<String, int> _gapMs = {};
+  static final Map<String, DateTime> _nextAt = {};
+
+  static Future<void> _pace(String host) async {
+    final gap = _gapMs[host] ?? 0;
+    if (gap == 0) return;
+    final now = DateTime.now();
+    final at = _nextAt[host];
+    final start = at != null && at.isAfter(now) ? at : now;
+    _nextAt[host] = start.add(Duration(milliseconds: gap));
+    final wait = start.difference(now);
+    if (wait > Duration.zero) await Future<void>.delayed(wait);
+  }
+
+  static void _slowDown(String host) =>
+      _gapMs[host] = math.min(6000, math.max(400, (_gapMs[host] ?? 0) * 2));
+
+  /// Cloudflare refuses some stores' pages (403) to a client that claims to be Chrome
+  /// but is not (TLS fingerprint), yet serves an honest app. Measured 2026-12-07:
+  /// Games2Egypt and Carrefour 403 the Chrome UA and 200 this one. Learned per host
+  /// on the first 403; a 403 in honest mode switches the host back.
+  static const honestUa = 'Sa3ar/1.0 (price comparison app)';
+  static final Set<String> _honest = {};
+
+  static void _relax(String host) {
+    final g = _gapMs[host];
+    if (g != null && g > 0) _gapMs[host] = g ~/ 2 < 100 ? 0 : g ~/ 2;
+  }
 
   int status = 0; // last HTTP status seen (0 = no answer)
   int requests = 0, retries = 0, failures = 0; // shown on the Sources screen
@@ -100,25 +141,53 @@ class HttpFetcher implements PageFetcher {
     bool Function()? skip, [
     String? accept,
   ]) async {
-    const attempts = 3;
+    const attempts = 3; // first try + 2 retries with backoff
+    var flipped = false; // switched identity after a 403 (once per page)
     for (var attempt = 0; attempt < attempts; attempt++) {
       if (skip?.call() == true) return null;
+      await _pace(uri.host);
       requests++;
+      final honest = _honest.contains(uri.host);
       try {
         final r = await _client
             .get(
               uri,
-              headers: {
-                'User-Agent': ua,
-                'Accept':
-                    accept ??
-                    'text/html,application/json,application/xhtml+xml',
-                'Accept-Language': 'en,ar;q=0.8',
-              },
+              headers: honest
+                  ? {
+                      'User-Agent': honestUa,
+                      'Accept': accept ?? '*/*',
+                      'Accept-Language': 'en-US,en;q=0.9,ar;q=0.8',
+                    }
+                  // The full header set a real Chrome sends on a page visit (or a
+                  // fetch() for JSON). Some stores reject a bare User-Agent.
+                  : {
+                      'User-Agent': ua,
+                      'Accept':
+                          accept ??
+                          'text/html,application/xhtml+xml,application/xml;q=0.9,'
+                              'application/json;q=0.8,*/*;q=0.7',
+                      'Accept-Language': 'en-US,en;q=0.9,ar;q=0.8',
+                      'Referer': '${uri.origin}/',
+                      'Sec-Fetch-Dest': accept == null ? 'document' : 'empty',
+                      'Sec-Fetch-Mode': accept == null ? 'navigate' : 'cors',
+                      'Sec-Fetch-Site': 'same-origin',
+                      if (accept == null) 'Upgrade-Insecure-Requests': '1',
+                    },
             )
-            .timeout(const Duration(seconds: 20));
+            .timeout(
+              const Duration(seconds: 10),
+            ); // one slow page can't stall a store
         status = r.statusCode;
+        if (r.statusCode == 403 && !flipped && attempt < attempts - 1) {
+          // Try the other identity once before giving up on this page.
+          flipped = true;
+          honest ? _honest.remove(uri.host) : _honest.add(uri.host);
+          retries++;
+          continue;
+        }
+        if (r.statusCode == 429) _slowDown(uri.host);
         if (r.statusCode == 200) {
+          _relax(uri.host);
           final body = utf8.decode(r.bodyBytes, allowMalformed: true);
           return looksBlocked(body)
               ? null
@@ -144,6 +213,12 @@ class HttpFetcher implements PageFetcher {
     return null;
   }
 }
+
+/// Interstitial bot checks that pass by themselves in a real browser after a few seconds.
+final RegExp _challengeRe = RegExp(
+  r'Just a moment|Attention Required|Checking your browser|Verifying you are human|DDoS protection',
+  caseSensitive: false,
+);
 
 class _Tab {
   final WebViewController ctl = WebViewController();
@@ -204,39 +279,50 @@ class WebFetchService implements PageFetcher {
   }
 
   @override
-  Future<String?> get(String url, {bool Function()? skip}) =>
-      _pool.run<String?>(() async {
-        if (skip?.call() == true || _free.isEmpty) return null;
-        final t = _free.removeLast();
-        try {
-          return await _load(t, url);
-        } finally {
-          _free.add(t);
-        }
-      });
+  Future<String?> get(String url, {bool Function()? skip}) {
+    // The tabs only exist once hostWidget() is mounted (main.dart). It was lost once
+    // in a UI refactor and every browser-only store returned nothing, silently.
+    assert(_all.isNotEmpty, 'WebFetchService.hostWidget() is not in the widget tree');
+    return _pool.run<String?>(() async {
+      if (skip?.call() == true || _free.isEmpty) return null;
+      final t = _free.removeLast();
+      try {
+        return await _load(t, url);
+      } finally {
+        _free.add(t);
+      }
+    });
+  }
 
   Future<String?> _load(_Tab t, String url) async {
     try {
       t.loaded = Completer<void>();
       await t.ctl.loadRequest(Uri.parse(url));
       await t.loaded!.future.timeout(const Duration(seconds: 15));
-      var last = -1;
-      for (var i = 0; i < 40; i++) {
+      // Wait until the page is really done: a bot check has passed, the
+      // JavaScript has filled the product grid (no skeleton placeholders left)
+      // and the text has stopped growing for three polls in a row.
+      var last = -1, steady = 0;
+      for (var i = 0; i < 60; i++) {
         final r = _unq(
           await t.ctl.runJavaScriptReturningResult(
-            "document.contentType + '|' + document.title + '|' + (document.body ? document.body.innerText.length : 0)",
+            "document.contentType + '|' + document.title + '|' + "
+            "document.querySelectorAll('.skeleton,[class*=\"skeleton\"],[class*=\"placeholder-glow\"]').length + '|' + "
+            "(document.body ? document.body.innerText.length : 0)",
           ),
         );
-        final n = int.tryParse(r.split('|').last) ?? 0;
-        final check =
-            r.contains('Just a moment') ||
-            r.contains(
-              'Attention Required',
-            ); // Cloudflare check: wait for it to pass
-        if (r.startsWith('application/json') ||
-            (!check && (i >= 9 || (n > 400 && n == last))))
-          break;
+        final parts = r.split('|');
+        final n = int.tryParse(parts.last) ?? 0;
+        final skeletons = int.tryParse(parts[parts.length - 2]) ?? 0;
+        final check = _challengeRe.hasMatch(r);
+        if (r.startsWith('application/json')) break;
+        steady = n == last ? steady + 1 : 0;
         last = n;
+        if (!check) {
+          final settled = n > 400 && steady >= 3 && skeletons == 0;
+          if (settled || i >= 25)
+            break; // 25 polls = 5 s cap once past the check
+        }
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       return _unq(
@@ -344,6 +430,7 @@ bool _jsonInStock(Map m) {
     'inStock',
     'in_stock',
     'is_in_stock',
+    'is_stock', // Sigma
     'available',
     'isAvailable',
     'is_available',
@@ -371,7 +458,9 @@ bool _jsonInStock(Map m) {
 }
 
 final RegExp _oldClass = RegExp(
-  r'(^|[\s_-])(old|was|before|compare|strike|regular|original)([\s_-]|$)',
+  // line-through: Tailwind's strike-out class (Raya). Missing it, the old price
+  // counted as a second price and every card was split in two and dropped.
+  r'(^|[\s_-])(old|was|before|compare|strike|regular|original)([\s_-]|$)|line-through',
   caseSensitive: false,
 );
 
@@ -384,6 +473,45 @@ bool _isOld(dom.Element e) {
     n = n.parent;
   }
   return false;
+}
+
+/// "Save EGP 21,900", "EGP 500 off", "وفر 300 جنيه": a discount amount, not a price.
+final RegExp _saveRe = RegExp(
+  r'\bsave\b|\bsaving|\boff\b|وفر|توفير',
+  caseSensitive: false,
+);
+
+/// Card buttons that are links but not the product page.
+final RegExp _actionLink = RegExp(
+  r'wishlist|compare|/cart|checkout|login|account',
+  caseSensitive: false,
+);
+
+/// A short element that holds exactly one price of its own (not inside a child).
+bool _isPriceNode(dom.Element e) {
+  if (e.children.length > 3) return false;
+  final t = e.text;
+  if (t.length > 40 || parsePrice(t) == null) return false;
+  return !e.children.any((c) => parsePrice(c.text) != null);
+}
+
+/// A discount amount rather than a price: "Save EGP 21,900" (2B) or a badge
+/// "-13,300 EGP" whose minus sits just outside the price (Raya).
+bool _isDiscount(dom.Element e) {
+  if (_saveRe.hasMatch(e.text)) return true;
+  final minus = RegExp(r'^\s*[-−–]');
+  return minus.hasMatch(e.text) || minus.hasMatch(e.parent?.text ?? '');
+}
+
+/// The price a card sells at: the first price that is neither crossed out (old /
+/// was) nor a discount amount. 2B cards list the saving and the old price first.
+double? _cardPrice(dom.Element card) {
+  for (final e in card.querySelectorAll('*')) {
+    if (_isPriceNode(e) && !_isOld(e) && !_isDiscount(e)) {
+      return parsePrice(e.text);
+    }
+  }
+  return parsePrice(cardText(card));
 }
 
 /// First usable <img> inside a card (handles lazy-loading attributes and srcset).
@@ -438,11 +566,14 @@ int _linkCount(dom.Element e, RegExp re) => e
     .length;
 
 String _titleFor(dom.Element a, dom.Element card) {
+  final h = card.querySelector('h1,h2,h3,h4,h5');
   final cands = <String>[
     a.attributes['title'] ?? '',
     card.querySelector('img')?.attributes['alt'] ?? '',
-    card.querySelector('h1,h2,h3,h4,h5')?.text ?? '',
-    a.text,
+    // cardText, not .text: Magento puts a <style> block inside the product link,
+    // which became the title ("... { width: 500px; }") on El Araby.
+    h == null ? '' : cardText(h),
+    cardText(a),
   ];
   for (final c in cands) {
     final t = _ws(c.replaceAll(_priceRe, ''));
@@ -473,7 +604,7 @@ List<Listing> extractCards(
       if (p == null || _linkCount(p, productLink) > 1) break;
       card = p;
     }
-    final price = parsePrice(cardText(card));
+    final price = _cardPrice(card);
     if (price == null) continue;
     final title = _titleFor(a, card);
     if (title.isEmpty) continue;
@@ -508,12 +639,10 @@ List<Listing> extractByPriceNodes(
 }) {
   final priceNodes = <dom.Element>{};
   for (final e in doc.querySelectorAll('*')) {
-    if (e.children.length > 3) continue;
-    final t = e.text;
-    if (t.length > 40 || parsePrice(t) == null) continue;
-    if (e.children.any((c) => parsePrice(c.text) != null)) continue;
-    if (_isOld(e)) continue;
-    priceNodes.add(e);
+    // A "Save EGP X" banner counted as a second price split 2B's cards in two.
+    if (_isPriceNode(e) && !_isOld(e) && !_isDiscount(e)) {
+      priceNodes.add(e);
+    }
   }
   final out = <Listing>[];
   final seen = <String>{};
@@ -532,11 +661,12 @@ List<Listing> extractByPriceNodes(
     for (final x in card.querySelectorAll('h1,h2,h3,h4,h5,a,img')) {
       cands.add(x.attributes['title'] ?? '');
       cands.add(x.attributes['alt'] ?? '');
-      cands.add(x.text);
+      cands.add(cardText(x)); // not .text: skips <style> inside links (see _titleFor)
     }
     final cleaned = cands
         .map((c) => _ws(c.replaceAll(_priceRe, '')))
-        .where((c) => c.length >= 8 && c.length <= 200)
+        // Up to 320: Raya's full spec titles run past 200 and those cards were lost.
+        .where((c) => c.length >= 8 && c.length <= 320)
         .toList();
     String title = '';
     String? cat;
@@ -564,10 +694,15 @@ List<Listing> extractByPriceNodes(
       n = n.parent;
     }
     if (url == pageUrl) {
-      final a = card.querySelector('a[href]');
-      final h = a?.attributes['href'] ?? '';
-      if (h.isNotEmpty && !h.startsWith('#') && !h.startsWith('javascript'))
+      // The first real link, not the first <a>: 2B's cards open with a "#" wishlist
+      // button, every product got the page URL and the store collapsed to 1 item.
+      for (final a in card.querySelectorAll('a[href]')) {
+        final h = a.attributes['href'] ?? '';
+        if (h.isEmpty || h.startsWith('#') || h.startsWith('javascript')) continue;
+        if (_actionLink.hasMatch(h)) continue;
         url = Uri.parse(pageUrl).resolve(h).toString();
+        break;
+      }
     }
     if (!seen.add('$title|$price|$url')) continue;
     final host = Uri.tryParse(url)?.host ?? '';
@@ -594,9 +729,10 @@ List<Listing> extractByPriceNodes(
 /// The crossed-out "was" price inside a product card, if there is one.
 double? _oldPrice(dom.Element card, double price) {
   for (final e in card.querySelectorAll(
-    'del,s,strike,[class*=old],[class*=was],[class*=compare],[class*=regular]',
+    'del,s,strike,[class*=old],[class*=was],[class*=compare],[class*=regular],[class*=line-through]',
   )) {
-    final v = parsePrice(e.text);
+    // cardText: `.text` glues "was" + "EGP 80,899" into "wasEGP" and the price is missed.
+    final v = parsePrice(cardText(e));
     if (v != null && v > price && v < price * 5) return v;
   }
   return null;
@@ -634,6 +770,60 @@ void _walk(dynamic n, void Function(Map<String, dynamic>) f) {
 }
 
 /// Strategy 3: JSON-LD (schema.org Product/Offer) and embedded JSON (e.g. Next.js __NEXT_DATA__).
+/// JSON values streamed by a Next.js App Router page: `self.__next_f.push([1, "..."])`
+/// scripts carry text made of `<id>:<json>` lines (B.TECH's products live only there).
+List<dynamic> _nextFlight(dom.Document doc) {
+  final text = StringBuffer();
+  final push = RegExp(r'self\.__next_f\.push\((\[[\s\S]*\])\)\s*;?\s*$');
+  for (final s in doc.querySelectorAll('script')) {
+    final m = push.firstMatch(s.text.trim());
+    if (m == null) continue;
+    try {
+      final a = jsonDecode(m[1]!);
+      if (a is List && a.length > 1 && a[0] == 1 && a[1] is String) {
+        text.write(a[1]);
+      }
+    } catch (_) {}
+  }
+  final out = <dynamic>[];
+  for (final line in text.toString().split('\n')) {
+    final i = line.indexOf(':');
+    if (i < 1 || i + 1 >= line.length) continue;
+    final body = line.substring(i + 1);
+    if (!body.startsWith('[') && !body.startsWith('{')) continue;
+    try {
+      out.add(jsonDecode(body));
+    } catch (_) {}
+  }
+  return out;
+}
+
+/// A price that is a number, a numeric string, or an object such as B.TECH's
+/// `{final_price, base_price}` or Sigma's `{current, base}`: (selling, before).
+(double?, double?) _jsonPrice(dynamic v) {
+  if (v is Map) {
+    final now = _num(
+      v['final_price'] ?? v['current'] ?? v['special'] ?? v['price'] ??
+          v['amount'] ?? v['value'],
+    );
+    final was = _num(v['base_price'] ?? v['base'] ?? v['regular'] ?? v['original']);
+    return (now, was != null && now != null && was > now ? was : null);
+  }
+  return (_num(v), null);
+}
+
+/// [template] like `/en/p/{slug}?offering_id={offer_id}`, filled from [m].
+String? _fillItemUrl(String? template, Map<String, dynamic> m, String pageUrl) {
+  if (template == null) return null;
+  var missing = false;
+  final path = template.replaceAllMapped(RegExp(r'\{(\w+)\}'), (x) {
+    final v = m[x[1]];
+    if (v == null || '$v'.isEmpty) missing = true;
+    return Uri.encodeComponent('$v');
+  });
+  return missing ? null : Uri.parse(pageUrl).resolve(path).toString();
+}
+
 List<Listing> extractJson(
   dom.Document doc, {
   required String pageUrl,
@@ -641,6 +831,7 @@ List<Listing> extractJson(
   required String store,
   String? fallback,
   String pageTitle = '',
+  String? itemUrl,
 }) {
   final out = <Listing>[];
   final seen = <String>{};
@@ -650,6 +841,7 @@ List<Listing> extractJson(
     String? url,
     bool inStock, [
     String? image,
+    double? oldPrice,
   ]) {
     final n = _ws(name);
     if (n.length < 3 || price < 5) return;
@@ -665,25 +857,29 @@ List<Listing> extractJson(
         feed: feed,
         store: store,
         title: title,
-        url: url ?? pageUrl,
+        // No link of its own: keep it apart with a fragment. The page URL alone
+        // made the repository's store+URL dedupe collapse a whole page to one item.
+        url: url ?? '$pageUrl#${Uri.encodeComponent(n)}',
         category: cat,
         price: price,
         inStock: inStock,
         imageUrl: image,
+        oldPrice: oldPrice,
       ),
     );
   }
 
+  final blobs = <dynamic>[];
   for (final s in doc.querySelectorAll('script')) {
     final type = s.attributes['type'] ?? '';
     final id = s.attributes['id'] ?? '';
     if (!type.contains('json') && id != '__NEXT_DATA__') continue;
-    dynamic j;
     try {
-      j = jsonDecode(s.text);
-    } catch (_) {
-      continue;
-    }
+      blobs.add(jsonDecode(s.text));
+    } catch (_) {}
+  }
+  blobs.addAll(_nextFlight(doc));
+  for (final j in blobs) {
     _walk(j, (m) {
       final t = m['@type'];
       final isProduct = t == 'Product' || (t is List && t.contains('Product'));
@@ -705,11 +901,15 @@ List<Listing> extractJson(
         return;
       }
       final name = m['name'] ?? m['title'] ?? m['label'] ?? m['displayName'];
-      final price = _num(
+      final (price, was) = _jsonPrice(
         m['price'] ?? m['sellingPrice'] ?? m['salePrice'] ?? m['amount'],
       );
-      if (name is String && price != null)
-        add(name, price, null, _jsonInStock(m), _jsonImage(m));
+      if (name is! String || price == null) return;
+      final link = m['url'] ?? m['permalink'] ?? m['link'] ?? m['href'];
+      final url = link is String && link.isNotEmpty && !link.startsWith('#')
+          ? Uri.parse(pageUrl).resolve(link).toString()
+          : _fillItemUrl(itemUrl, m, pageUrl);
+      add(name, price, url, _jsonInStock(m), _jsonImage(m), was);
     });
   }
   return out;
@@ -723,6 +923,7 @@ List<Listing> smartExtract(
   RegExp? productLink,
   String? fallback,
   bool storeFromHost = false,
+  String? itemUrl,
 }) {
   if (productLink != null) {
     final r = extractCards(
@@ -741,6 +942,7 @@ List<Listing> smartExtract(
     feed: feed,
     store: store,
     fallback: fallback,
+    itemUrl: itemUrl,
   );
   if (j.isNotEmpty) return j;
   return extractByPriceNodes(
@@ -908,14 +1110,49 @@ const List<Sec> kSecs = [
 
 /// Every store the app reads. To add a store, add one line here.
 /// search: optional site-search URL with {q}. product: optional regex for product links.
+/// cats: category pages to read instead (path -> fallback section), for stores whose
+/// menu is built by JavaScript so the home page shows no category links.
+/// pages: how many pages of each search / category to read, using [pageParam]
+/// (`page=2` by default; Magento uses `p=2`).
+/// item: product link for JSON products that carry no URL, filled from their
+/// fields, e.g. `/en/p/{slug}?offering_id={offer_id}`.
 class StoreCfg {
   final String name, home;
-  final String? search, product;
-  const StoreCfg(this.name, this.home, {this.search, this.product});
+  final String? search, product, item;
+  final Map<String, String?>? cats;
+  final int pages;
+  final String pageParam;
+  const StoreCfg(
+    this.name,
+    this.home, {
+    this.search,
+    this.product,
+    this.item,
+    this.cats,
+    this.pages = 1,
+    this.pageParam = 'page',
+  });
+
+  /// [url] and its next pages, up to [pages].
+  Iterable<String> paged(String url) sync* {
+    yield url;
+    final sep = url.contains('?') ? '&' : '?';
+    for (var n = 2; n <= pages; n++) {
+      yield '$url$sep$pageParam=$n';
+    }
+  }
 }
 
 const List<StoreCfg> kStores = [
-  StoreCfg('Sigma Computer', 'https://sigma-computer.com'),
+  // Next.js site (2026-12): no Shopify/Woo JSON and UUID category links, but its
+  // search pages are server-rendered cards (17 a page).
+  StoreCfg(
+    'Sigma Computer',
+    'https://sigma-computer.com',
+    search: 'https://sigma-computer.com/en/search?q={q}',
+    product: r'/en/item\?id=',
+    pages: 3,
+  ),
   StoreCfg('Compumarts', 'https://www.compumarts.com'),
   StoreCfg('Maximum Hardware', 'https://maximumhardware.store'),
   StoreCfg('El Badr Group', 'https://elbadrgroupeg.store'),
@@ -926,19 +1163,58 @@ const List<StoreCfg> kStores = [
   StoreCfg('The Game Cave', 'https://thegamecaveegypt.com'),
   StoreCfg('Shamy Stores', 'https://shamystores.com'),
   StoreCfg('Games World', 'https://www.gamesworldegypt.com'),
+  // Magento. Search results load by JavaScript, but category pages are
+  // server-rendered (40+ cards a page); paths from its sitemap (2026-12).
   StoreCfg(
     '2B',
     'https://2b.com.eg',
     search: 'https://2b.com.eg/en/catalogsearch/result/?q={q}',
+    cats: {
+      '/en/computers/laptops.html': 'Laptops',
+      '/en/computers/desktops-all-in-ones.html': 'Prebuilt PCs',
+      '/en/computers/component.html': null,
+      '/en/computers/monitor-projector.html': 'Monitors',
+      '/en/computers/storage.html': 'Storage',
+      '/en/televisions/tvs.html': 'TVs',
+    },
+    pages: 3,
+    pageParam: 'p',
   ),
-  StoreCfg('B.TECH', 'https://btech.com/en'),
+  // Next.js: products only exist in the page's streamed data (20 per category page,
+  // `?page=` is ignored), so read several sub-categories. Slugs from its filters (2026-12).
+  StoreCfg(
+    'B.TECH',
+    'https://btech.com/en',
+    item: '/en/p/{slug}?offering_id={offer_id}',
+    cats: {
+      '/c/laptops': 'Laptops',
+      '/c/pcs': 'Prebuilt PCs',
+      '/c/monitors': 'Monitors',
+      '/c/graphics-cards': 'GPU',
+      '/c/processors': 'CPU',
+      '/c/internal-storage': 'Storage',
+      '/c/smart-tvs': 'TVs',
+      '/c/laptop-pc': null,
+    },
+  ),
   StoreCfg(
     'Jumia EG',
     'https://www.jumia.com.eg',
     search: 'https://www.jumia.com.eg/catalog/?q={q}',
     product: r'\.html',
   ),
-  StoreCfg('Raya Shop', 'https://www.rayashop.com'),
+  // Nuxt: the home page links products, not categories, so name the categories
+  // (20 server-rendered cards a page, `?page=2` works; checked 2026-12).
+  StoreCfg(
+    'Raya Shop',
+    'https://www.rayashop.com',
+    cats: {
+      '/en/laptops-pcs': 'Laptops',
+      '/en/monitors': 'Monitors',
+      '/en/televisions-and-receivers': 'TVs',
+    },
+    pages: 3,
+  ),
   StoreCfg('Dream 2000', 'https://dream2000.com'),
   // More Egyptian stores. Each one is tried as Shopify, then WooCommerce, then normal HTML pages.
   // If one does not answer, the Sources tab shows why. You can also add stores inside the app.
@@ -946,14 +1222,27 @@ const List<StoreCfg> kStores = [
   StoreCfg('Tradeline', 'https://www.tradelinestores.com'),
   StoreCfg('Dubai Phone', 'https://dubaiphone.net'),
   StoreCfg('Raneen', 'https://raneen.com'),
-  StoreCfg('El Araby', 'https://www.elarabygroup.com'),
+  // Magento: its category links went 404 (2026-12); search pages are server-rendered.
+  StoreCfg(
+    'El Araby',
+    'https://www.elarabygroup.com',
+    search: 'https://www.elarabygroup.com/en/search/{q}',
+  ),
   StoreCfg('Kimo Store', 'https://kimostore.net'),
   StoreCfg('Cairo Sales', 'https://www.cairosales.com'),
   StoreCfg('Egypt Laptop', 'https://egyptlaptop.com'),
-  StoreCfg('Ubuy Egypt', 'https://www.ubuy.com.eg'),
+  StoreCfg(
+    'Ubuy Egypt',
+    'https://www.ubuy.com.eg',
+    search: 'https://www.ubuy.com.eg/en/search/?q={q}', // results render in JS: WebView
+  ),
   StoreCfg('Carrefour Egypt', 'https://www.carrefouregypt.com'),
-  StoreCfg('Hankerz', 'https://hankerz.com'),
-  StoreCfg('Carry1st', 'https://carry1st.com'), // gift cards & top-ups
+  StoreCfg(
+    'Hankerz',
+    'https://hankerz.com.eg',
+  ), // moved from hankerz.com (dead) 2026-12; WooCommerce
+  // Carry1st is read by Carry1stSource (shop.carry1st.com). A second 'Carry1st' entry
+  // here shared its name, so the two overwrote each other's status and cache.
   // Domains checked 2026-12-01 (page title / EGP prices); platform is auto-detected.
   StoreCfg('Arafa Store', 'https://arafastores.com'), // Shopify
   StoreCfg('Baraka Computer', 'https://barakacomputer.net'), // WooCommerce
@@ -968,6 +1257,14 @@ const List<StoreCfg> kStores = [
 
 final RegExp _wanted = RegExp(
   r'laptop|notebook|gaming.?pc|desktop|pre.?built|bundle|ready|build|graphic|gpu|vga|processor|cpu|\bram\b|memory|gift|voucher|psn|steam|xbox|top.?up|recharge|لابتوب|لاب توب|كارت شاشة|معالج|رام|بطاقة|تجميع|monitor|\btv\b|television|screen|شاشة|تلفزيون|تلفاز|motherboard|mainboard|power.?supply|\bpsu\b|\bcases?\b|chassis|cooler|cooling|\bssd\b|nvme|storage|hard.?drive|مازربورد|باور|كيسة|تبريد|هارد',
+  caseSensitive: false,
+);
+
+/// Shop sections that match [_wanted] by accident ("food-processors" has "processor",
+/// "body-weight-scales" came along too). Crawling them spends the store's rate limit
+/// on products that are dropped anyway.
+final RegExp _offTopic = RegExp(
+  r'food|kitchen|blender|juicer|fryer|\bscales?\b|\bhair|shaver|vacuum|cooker|microwave|refrigerator|fridge|washing',
   caseSensitive: false,
 );
 
@@ -1091,6 +1388,7 @@ List<Map<String, dynamic>> parseJob(Map<String, dynamic> a) {
         productLink: link == null ? null : RegExp(link, caseSensitive: false),
         fallback: fb,
         storeFromHost: a['host'] == true,
+        itemUrl: a['item'] as String?,
       );
   }
   if (a['force'] == true && fb != null) {
@@ -1405,6 +1703,7 @@ class SourceStatus {
   String note = '';
   int ms = 0, requests = 0, retries = 0, failures = 0; // how the fetch went
   int hidden = 0; // out-of-stock items dropped
+  int http = 0; // last HTTP status the store answered with
   SourceStatus(this.name);
 }
 
@@ -1425,7 +1724,11 @@ class Ctx {
   /// JSON endpoints: plain HTTP first, then the WebView if the site blocks plain requests.
   Future<String?> text(String url) async {
     final h = http;
-    final b = await h.get(url);
+    // Asked for like a script's fetch(), not a page visit: Cloudflare answers a busy
+    // store's JSON with 429 (we back off and retry) instead of a hard 403.
+    final b = h is HttpFetcher
+        ? await h.get(url, accept: 'application/json')
+        : await h.get(url);
     if (b != null || _webDead || stop || (h is HttpFetcher && h.status == 404))
       return b;
     final w = await web.get(url, skip: () => _webDead || stop);
@@ -1519,12 +1822,13 @@ class Ctx {
     String body,
     String url,
     String pattern, {
+    String? exclude,
     int max = 14,
   }) => compute(discoverJob, {
     'html': body,
     'url': url,
     'pattern': pattern,
-    'exclude': null,
+    'exclude': exclude,
     'max': max,
   });
 }
@@ -1558,6 +1862,7 @@ class StoreSource extends LiveSource {
   bool get fast => _platform == 'shopify' || _platform == 'woo';
 
   Future<List<Listing>> _job(
+    Ctx c,
     String kind,
     String body, {
     String? fb,
@@ -1577,9 +1882,13 @@ class StoreSource extends LiveSource {
       'opencart' => await compute(opencartJob, args),
       _ => await compute(wooJob, args),
     };
-    return [
+    final r = [
       for (final m in raw) Listing.fromJson(Map<String, dynamic>.from(m)),
     ];
+    // Kept in Ctx.got like HTML pages: a store cut off by the time limit keeps what
+    // it already read instead of losing every collection (Compumarts did).
+    c.got.addAll(r);
+    return r;
   }
 
   @override
@@ -1619,7 +1928,7 @@ class StoreSource extends LiveSource {
     await _pooled<Sec, void>(kSecs, 5, (s) async {
       final b = await c.html(_ocUrl(s.q));
       if (b != null) {
-        out.addAll(await _job('opencart', b, fb: s.cat, force: s.force));
+        out.addAll(await _job(c, 'opencart', b, fb: s.cat, force: s.force));
       }
     });
     return out;
@@ -1640,7 +1949,7 @@ class StoreSource extends LiveSource {
     await _pooled<Sec, void>(kSecs, 5, (s) async {
       final first = await c.json(_prestaUrl(s.q));
       if (first == null) return;
-      out.addAll(await _job('presta', first, fb: s.cat, force: s.force));
+      out.addAll(await _job(c, 'presta', first, fb: s.cat, force: s.force));
       final pages =
           int.tryParse(
             RegExp(r'"pages_count"\s*:\s*(\d+)').firstMatch(first)?[1] ?? '',
@@ -1650,7 +1959,7 @@ class StoreSource extends LiveSource {
         for (var p = 2; p <= math.min(3, pages); p++)
           c.json(_prestaUrl(s.q, page: p)).then((b) async {
             if (b != null) {
-              out.addAll(await _job('presta', b, fb: s.cat, force: s.force));
+              out.addAll(await _job(c, 'presta', b, fb: s.cat, force: s.force));
             }
           }),
       ]);
@@ -1673,7 +1982,7 @@ class StoreSource extends LiveSource {
     for (final col in cols) {
       if (col is! Map) continue;
       final text = '${col['title']} ${col['handle']}';
-      if (!_wanted.hasMatch(text)) continue;
+      if (!_wanted.hasMatch(text) || _offTopic.hasMatch(text)) continue;
       final n = col['products_count'];
       if (n is int && n == 0) continue;
       picks.add(MapEntry('${col['handle']}', catFromText(text)));
@@ -1693,6 +2002,7 @@ class StoreSource extends LiveSource {
         if (b == null) break;
         out.addAll(
           await _job(
+            c,
             'shopify',
             b,
             fb: p.value,
@@ -1713,28 +2023,33 @@ class StoreSource extends LiveSource {
     );
     if (first == null || !first.trimLeft().startsWith('[')) return null;
     final out = <Listing>[];
-    await Future.wait(
-      kSecs.map((s) async {
-        final b = await c.text(
-          '${cfg.home}/wp-json/wc/store/v1/products?per_page=60&search=${Uri.encodeQueryComponent(s.q)}',
-        );
-        if (b != null)
-          out.addAll(await _job('woo', b, fb: s.cat, force: s.force));
-      }),
-    );
+    // Two searches at a time: WooCommerce hosts rate-limit bursts (Hankerz
+    // answered 429 to ~20 parallel searches).
+    await _pooled<Sec, void>(kSecs, 2, (s) async {
+      final b = await c.text(
+        '${cfg.home}/wp-json/wc/store/v1/products?per_page=60&search=${Uri.encodeQueryComponent(s.q)}',
+      );
+      if (b != null) {
+        out.addAll(await _job(c, 'woo', b, fb: s.cat, force: s.force));
+      }
+    });
     return out;
   }
 
   Future<List<Listing>> _html(Ctx c) async {
     final pages = <MapEntry<String, String?>>[];
-    if (cfg.search != null) {
+    if (cfg.cats != null) {
+      for (final e in cfg.cats!.entries) {
+        for (final u in cfg.paged('${cfg.home}${e.key}')) {
+          pages.add(MapEntry(u, e.value));
+        }
+      }
+    } else if (cfg.search != null) {
       for (final s in kSecs) {
-        pages.add(
-          MapEntry(
-            cfg.search!.replaceAll('{q}', Uri.encodeQueryComponent(s.q)),
-            s.cat,
-          ),
-        );
+        final u = cfg.search!.replaceAll('{q}', Uri.encodeQueryComponent(s.q));
+        for (final p in cfg.paged(u)) {
+          pages.add(MapEntry(p, s.cat));
+        }
       }
     } else {
       final hb = await c.html(cfg.home);
@@ -1743,6 +2058,7 @@ class StoreSource extends LiveSource {
         hb,
         cfg.home,
         _wanted.pattern,
+        exclude: _offTopic.pattern,
         max: 14,
       )) {
         pages.add(MapEntry(p[0], catFromText('${p[0]} ${p[1]}')));
@@ -1758,6 +2074,7 @@ class StoreSource extends LiveSource {
           'feed': cfg.name,
           'store': cfg.name,
           'link': cfg.product,
+          'item': cfg.item,
           'fallback': p.value,
           'force': p.value == 'Laptops' || p.value == 'Prebuilt PCs',
         });
@@ -1773,14 +2090,14 @@ class StoreSource extends LiveSource {
       final b = await c.text(
         '${cfg.home}/search/suggest.json?q=$e&resources%5Btype%5D=product&resources%5Blimit%5D=10',
       );
-      if (b != null && b.contains('"resources"')) return _job('suggest', b);
+      if (b != null && b.contains('"resources"')) return _job(c, 'suggest', b);
       if (_platform == 'shopify') return [];
     }
     if (_platform == 'woo' || _platform == '') {
       final b = await c.text(
         '${cfg.home}/wp-json/wc/store/v1/products?search=$e&per_page=20',
       );
-      if (b != null && b.trimLeft().startsWith('[')) return _job('woo', b);
+      if (b != null && b.trimLeft().startsWith('[')) return _job(c, 'woo', b);
     }
     if (cfg.search != null) {
       return c.scrape(cfg.search!.replaceAll('{q}', e), {
@@ -1788,6 +2105,7 @@ class StoreSource extends LiveSource {
         'feed': cfg.name,
         'store': cfg.name,
         'link': cfg.product,
+        'item': cfg.item,
         'fallback': 'Electronics',
       });
     }
@@ -1903,34 +2221,8 @@ class Carry1stSource extends LiveSource {
   }
 }
 
-/// price-engine.com electronics: GPUs, CPUs and RAM. Add real category URLs to [extraSeeds].
-class PriceEngineSource extends LiveSource {
-  @override
-  String get name => 'Price Engine';
-  static const home = 'https://price-engine.com/?dept=electronics';
-  static const extraSeeds = <String>[];
-
-  @override
-  Future<List<Listing>> fetch(Ctx c) async {
-    final pages = <String>{home, ...extraSeeds};
-    final hb = await c.html(home);
-    if (hb != null) {
-      pages.addAll(await c.discoverUrls(hb, home, _wanted.pattern, max: 10));
-    }
-    final res = await _pooled<String, List<Listing>>(pages.toList(), 4, (p) {
-      final cat = catFromText(p);
-      return c.scrape(p, {
-        'kind': 'smart',
-        'feed': name,
-        'store': 'Price Engine',
-        'host': true,
-        'fallback': cat,
-        'force': cat == 'Laptops' || cat == 'Prebuilt PCs',
-      });
-    });
-    return res.expand((e) => e).toList();
-  }
-}
+// Price Engine (price-engine.com) was removed 2026-12: its search API requires a
+// Cloudflare Turnstile token (a human check), so it cannot be read automatically.
 
 class AmazonEgyptSource extends LiveSource {
   @override
@@ -2005,7 +2297,6 @@ class LiveRepository {
     Games2EgyptSource(),
     EgyptGameStoreSource(),
     Carry1stSource(),
-    PriceEngineSource(),
     AmazonEgyptSource(),
     NoonEgyptSource(),
     for (final s in kStores) StoreSource(s),
@@ -2062,6 +2353,8 @@ class LiveRepository {
   }
 
   static const _cacheTtl = Duration(hours: 72); // older store data is discarded
+  // A store still crawling after this keeps what it parsed and frees its slot.
+  static const _storeCap = Duration(seconds: 90);
   static const _freshFor = Duration(
     minutes: 4,
   ); // stores refreshed this recently are skipped (unless forced)
@@ -2123,8 +2416,11 @@ class LiveRepository {
     bool force = false,
   }) async {
     final cache = await _cacheMap();
-    final merged = Map<String, List<Listing>>.from(cache);
-    final fresh = <String, List<Listing>>{};
+    final names = {for (final s in sources) s.name};
+    // Cached offers stay visible while a store is blocked, but a store that was
+    // removed from the app must not keep old offers in the catalog forever.
+    final merged = _merged = Map<String, List<Listing>>.from(cache)
+      ..removeWhere((k, _) => !names.contains(k));
     List<Listing> everything() =>
         merged.values.expand((e) => e).where((l) => l.sellable).toList();
 
@@ -2134,7 +2430,6 @@ class LiveRepository {
     await Future.wait(
       sources.map(
         (s) => gate.run<void>(() async {
-          final st = SourceStatus(s.name);
           final cached = cache[s.name];
           final age = _cacheTimes[s.name];
           if (!force &&
@@ -2142,79 +2437,132 @@ class LiveRepository {
               cached.isNotEmpty &&
               age != null &&
               DateTime.now().difference(age) < _freshFor) {
-            st
-              ..state = 'ok'
-              ..count = cached.length
-              ..updated = age
-              ..note = 'Updated a moment ago, skipped.';
-            onStatus(st);
+            onStatus(
+              SourceStatus(s.name)
+                ..state = 'ok'
+                ..count = cached.length
+                ..updated = age
+                ..note = 'Updated a moment ago, skipped.',
+            );
             return;
           }
-          st.state = 'running';
-          onStatus(st);
-          final clock = Stopwatch()..start();
-          final h = HttpFetcher();
-          final c = Ctx(h, WebFetchService.instance);
-          try {
-            List<Listing> found;
-            try {
-              found = await s.fetch(c).timeout(const Duration(seconds: 180));
-            } on TimeoutException {
-              c.stop = true;
-              found = List.of(c.got);
-            }
-            final unique = _dedupe(found);
-            final sellable = unique.where((l) => l.sellable).toList();
-            st.hidden = unique.length - sellable.length;
-            if (unique.isEmpty) {
-              st
-                ..state = 'no data'
-                ..count = (cached ?? []).length
-                ..note =
-                    'Found 0 items (showing cached prices). HTTP ${h.status}. Last page: ${c.head}';
-            } else {
-              // The store answered. Even if everything is sold out, its old cache must not come back.
-              st
-                ..state = 'ok'
-                ..count = sellable.length
-                ..updated = DateTime.now();
-              fresh[s.name] = sellable;
-              merged[s.name] = sellable;
-              onPartial?.call(everything());
-            }
-          } catch (e) {
-            st
-              ..state = 'error'
-              ..error = '$e'
-              ..count = (cached ?? []).length;
+          final got = await _refreshOne(s, cached, onStatus);
+          if (got != null) {
+            merged[s.name] = got;
+            onPartial?.call(everything());
           }
-          st
-            ..ms = clock.elapsedMilliseconds
-            ..requests = h.requests
-            ..retries = h.retries
-            ..failures = h.failures;
-          onStatus(st);
         }),
       ),
     );
+    _merged = null;
     try {
-      final p = await SharedPreferences.getInstance();
-      final names = <String>{
-        ...(p.getStringList('cache_stores_v3') ?? const <String>[]),
-        ...fresh.keys,
-      };
-      final now = DateTime.now().toIso8601String();
-      for (final e in fresh.entries) {
-        final raw = await compute(_encodeStore, <String, dynamic>{
-          'at': now,
-          'items': [for (final l in e.value) l.toJson()],
-        });
-        await p.setString('cache_v3_${e.key}', raw);
-      }
-      await p.setStringList('cache_stores_v3', names.toList());
-      await p.remove('listings_v2'); // old single-blob cache
+      await (await SharedPreferences.getInstance()).remove(
+        'listings_v2',
+      ); // old single-blob cache
     } catch (_) {}
     return everything();
+  }
+
+  /// The running full sync's per-store offers, so a single-store refresh that
+  /// lands mid-sync is not overwritten by the sync's older copy.
+  Map<String, List<Listing>>? _merged;
+
+  /// Refreshes one store on demand (the ↻ on its Sources card).
+  /// Returns its new offers, or null when it gave none (its cache stays).
+  Future<List<Listing>?> refreshStore(
+    String name,
+    void Function(SourceStatus) onStatus,
+  ) async {
+    final s = sources.where((s) => s.name == name).firstOrNull;
+    if (s == null) return null;
+    final got = await _refreshOne(s, (await _cacheMap())[name], onStatus);
+    if (got != null) _merged?[name] = got;
+    return got;
+  }
+
+  /// Fetches one store and saves its cache right away, so a sync that is cut
+  /// short (app closed, another store hanging) never loses what already arrived.
+  /// Returns null when the store gave nothing and [cached] should stay.
+  Future<List<Listing>?> _refreshOne(
+    LiveSource s,
+    List<Listing>? cached,
+    void Function(SourceStatus) onStatus,
+  ) async {
+    final st = SourceStatus(s.name)..state = 'running';
+    onStatus(st);
+    final clock = Stopwatch()..start();
+    final h = HttpFetcher();
+    final c = Ctx(h, WebFetchService.instance);
+    List<Listing>? out;
+    try {
+      var timedOut = false;
+      List<Listing> found;
+      try {
+        found = await s.fetch(c).timeout(_storeCap);
+      } on TimeoutException {
+        c.stop = true;
+        timedOut = true;
+        found = List.of(c.got);
+      }
+      final unique = _dedupe(found);
+      final sellable = unique.where((l) => l.sellable).toList();
+      st
+        ..hidden = unique.length - sellable.length
+        ..http = h.status;
+      if (unique.isEmpty) {
+        st
+          ..state = 'no data'
+          ..count = (cached ?? []).length
+          ..note =
+              'Found 0 items (showing cached prices). HTTP ${h.status}. Last page: ${c.head}';
+      } else {
+        // The store answered. Even if everything is sold out, its old cache must not come back.
+        // A store that timed out only re-read some pages: its other cached offers stay.
+        final seen = {for (final l in unique) l.url};
+        out = [
+          ...sellable,
+          if (timedOut) ...?cached?.where((l) => !seen.contains(l.url)),
+        ];
+        st
+          ..state = 'ok'
+          ..count = out.length
+          ..updated = DateTime.now();
+        await _saveStore(s.name, out);
+      }
+    } catch (e) {
+      st
+        ..state = 'error'
+        ..error = '$e'
+        ..count = (cached ?? []).length;
+    }
+    st
+      ..ms = clock.elapsedMilliseconds
+      ..requests = h.requests
+      ..retries = h.retries
+      ..failures = h.failures;
+    // One line per store in `adb logcat | grep sync]`, to see which store broke and why.
+    debugPrint(
+      '[sync] ${s.name}: ${st.state} ${st.count} items, HTTP ${st.http}, '
+      '${st.requests} req, ${st.ms} ms ${st.error ?? st.note}',
+    );
+    onStatus(st);
+    return out;
+  }
+
+  Future<void> _saveStore(String name, List<Listing> items) async {
+    try {
+      final now = DateTime.now();
+      final raw = await compute(_encodeStore, <String, dynamic>{
+        'at': now.toIso8601String(),
+        'items': [for (final l in items) l.toJson()],
+      });
+      final p = await SharedPreferences.getInstance();
+      await p.setString('cache_v3_$name', raw);
+      // Read and write the name list with no await between, so parallel stores keep each other's names.
+      final names = {...?p.getStringList('cache_stores_v3'), name};
+      await p.setStringList('cache_stores_v3', names.toList());
+      _cacheTimes[name] = now;
+    } catch (_) {}
   }
 
   /// Searches every store for [q] at the same time. [onResults] fires per store as answers arrive.

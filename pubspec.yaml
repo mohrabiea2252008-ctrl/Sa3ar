@@ -20,12 +20,15 @@ dependencies:
   webview_flutter: ^4.9.0
   url_launcher: ^6.3.0
   # login + cloud
-  firebase_core: ^5.2.0
-  firebase_auth: ^7.1.0
   google_sign_in: ^7.2.0
-  cloud_firestore: ^7.2.0
   google_fonts: ^9.0.0
   cached_network_image: ^4.0.7
+  supabase_flutter: ^2.18.3
+  image_picker: ^1.2.4
+  geolocator: ^14.1.2
+  geocoding: ^5.0.1
+  flutter_displaymode: ^0.7.0
+  audioplayers: ^6.1.0 # portal intro sound
 
 dev_dependencies:
   flutter_test:
@@ -42,15 +45,15 @@ flutter:
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/icon/logo.png"
-  adaptive_icon_background: "#4B7655"
-  adaptive_icon_foreground: "assets/icon/logo.png"
+  image_path: "assets/icon/icon.png"
+  adaptive_icon_background: "assets/icon/icon_bg.png"
+  adaptive_icon_foreground: "assets/icon/icon_fg.png"
 
 flutter_native_splash:
-  color: "#EEF5EE"
-  color_dark: "#101712"
-  image: "assets/icon/logo.png"
+  color: "#0A1120"
+  color_dark: "#0A1120"
+  image: "assets/icon/icon_fg.png"
   android_12:
-    color: "#EEF5EE"
-    color_dark: "#101712"
-    image: "assets/icon/logo.png"
+    color: "#0A1120"
+    color_dark: "#0A1120"
+    image: "assets/icon/icon_fg.png"

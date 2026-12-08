@@ -1,4 +1,7 @@
-///made by rabiea and jo 
+// Models, search engine, price engine, product matching and filters.
+// Pure Dart (no Flutter), so everything here is unit-testable.
+// RULE: an out-of-stock offer never reaches the user. It is dropped when listings are matched
+// (ProductMatcher), when offers are ranked (PriceEngine) and when filters are applied (Filters).
 import 'dart:math' as math;
 
 enum PayMethod { wallet, instapay, fawry, card, installments }
