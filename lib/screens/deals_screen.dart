@@ -29,8 +29,8 @@ class DealsScreen extends StatelessWidget {
                     Text(
                       t('deals'),
                       style: TextStyle(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
+                        fontSize: 28,
+                        fontWeight: FontWeight.w600,
                         color: p.text,
                       ),
                     ),

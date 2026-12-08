@@ -4,6 +4,7 @@ import '../core/app_state.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
+import '../widgets/near_store.dart';
 import '../widgets/stat_card.dart';
 
 class SourcesScreen extends StatefulWidget {
@@ -32,6 +33,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   void _storeOptions(StoreSource s) {
     showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: kSheetMotion,
       showDragHandle: true,
       isScrollControlled: true,
       builder: (ctx) => SafeArea(
@@ -86,81 +88,121 @@ class _SourcesScreenState extends State<SourcesScreen> {
       final p = palette(ctx);
       final stores = appState.stores;
 
-      return ListView(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        children: [
-          Text(
-            t('live_sources'),
-            style: TextStyle(
-              fontSize: 30,
-              fontWeight: FontWeight.w800,
-              color: p.text,
+      return RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          children: [
+            Text(
+              t('live_sources'),
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.w600,
+                color: p.text,
+              ),
             ),
-          ),
-          Text(t('live_prices'), style: TextStyle(color: p.muted)),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: StatCard(
-                  value: '${appState.storesWorking}',
-                  label: t('stores_working'),
+            Text(t('live_prices'), style: TextStyle(color: p.muted)),
+            const SizedBox(height: 16),
+            // Where to buy in person: nearest tech area and each chain's branches.
+            const NearStoreCard(),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: StatCard(
+                    value: '${appState.storesWorking}',
+                    label: t('stores_working'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: StatCard(
-                  value: '${appState.offerCount}',
-                  label: t('offers'),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: StatCard(
+                    value: '${appState.offerCount}',
+                    label: t('offers'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: StatCard(
-                  value: '${appState.hiddenOutOfStock}',
-                  label: t('out_of_stock_hidden'),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: StatCard(
+                    value: '${appState.hiddenOutOfStock}',
+                    label: t('out_of_stock_hidden'),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            height: 54,
-            child: FilledButton.icon(
-              onPressed: appState.refreshing ? null : _refresh,
-              style: FilledButton.styleFrom(
-                backgroundColor: p.sage.withValues(alpha: 0.5),
-                foregroundColor: p.text,
-                shape: const StadiumBorder(),
-              ),
-              icon: appState.refreshing
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.refresh),
-              label: Text(appState.refreshing ? t('refreshing') : t('refresh')),
+              ],
             ),
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 54,
-            child: OutlinedButton.icon(
-              onPressed: _addStore,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: p.green,
-                side: BorderSide(color: p.muted),
-                shape: const StadiumBorder(),
+            const SizedBox(height: 16),
+            // Sync banner: how many stores answered, when, and a sync-everything button.
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+              decoration: cardDecoration(context),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t('sync_summary', {
+                            'n': '${appState.storesUpdated}',
+                            'total': '${appState.storeTotal}',
+                          }),
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: p.text,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          appState.statusLine,
+                          style: TextStyle(color: p.muted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    onPressed: appState.refreshing ? null : _refresh,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: p.sage.withValues(alpha: 0.5),
+                      foregroundColor: p.text,
+                      minimumSize: const Size(0, 44),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: appState.refreshing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync_rounded),
+                    label: Text(
+                      appState.refreshing ? t('refreshing') : t('sync_all'),
+                    ),
+                  ),
+                ],
               ),
-              icon: const Icon(Icons.add_business_outlined),
-              label: Text(t('add_store')),
             ),
-          ),
-          const SizedBox(height: 16),
-          for (final s in stores)
-            _SourceCard(store: s, onOptions: () => _storeOptions(s)),
-        ],
+            const SizedBox(height: 12),
+            SizedBox(
+              height: 54,
+              child: OutlinedButton.icon(
+                onPressed: _addStore,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: p.green,
+                  side: BorderSide(color: p.muted),
+                  shape: const StadiumBorder(),
+                ),
+                icon: const Icon(Icons.add_business_outlined),
+                label: Text(t('add_store')),
+              ),
+            ),
+            const SizedBox(height: 16),
+            for (final s in stores)
+              _SourceCard(store: s, onOptions: () => _storeOptions(s)),
+          ],
+        ),
       );
     });
   }
@@ -175,13 +217,21 @@ class _SourceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette(context);
+    final state = appState.status[store.name]?.state;
+    final busy = appState.syncing.contains(store.name) || state == 'running';
+    // A green check only for a store that actually answered with prices.
+    final (mark, markColor) = switch (state) {
+      'ok' => (Icons.check_circle, p.green),
+      'error' || 'no data' => (Icons.error_outline_rounded, p.muted),
+      _ => (Icons.radio_button_unchecked, p.muted),
+    };
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
       decoration: cardDecoration(context),
       child: Row(
         children: [
-          Icon(Icons.check_circle, color: p.green, size: 30),
+          Icon(mark, color: markColor, size: 30),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -207,6 +257,21 @@ class _SourceCard extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          IconButton(
+            tooltip: t('refresh_store'),
+            color: p.green,
+            onPressed: busy ? null : () => appState.refreshStore(store.name),
+            icon: busy
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: p.green,
+                    ),
+                  )
+                : const Icon(Icons.refresh_rounded),
           ),
           IconButton(
             tooltip: t('remove_store'),

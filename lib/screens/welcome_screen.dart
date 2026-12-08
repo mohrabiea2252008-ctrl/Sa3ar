@@ -1,16 +1,23 @@
+// First screen: split hero (compact 3D iPhone on the left + animated Kali-style
+// dragon 'S' emblem with laser trace & spectrum glow on the right).
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 
 import '../core/app_state.dart';
-import '../core/locale_notifier.dart';
+import '../core/cloud.dart';
+import '../core/config.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
+import '../data/models.dart';
+import '../widgets/aurora.dart';
 import '../widgets/lang_toggle.dart';
-import '../widgets/product_card.dart' show categoryIcon;
+import '../widgets/phone3d.dart';
+import '../widgets/product_card.dart' show ProductImage;
+import '../widgets/theme_menu.dart';
 import 'login_screen.dart';
 
 class WelcomeScreen extends StatefulWidget {
@@ -20,495 +27,226 @@ class WelcomeScreen extends StatefulWidget {
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
 
-class _WelcomeScreenState extends State<WelcomeScreen>
-    with SingleTickerProviderStateMixin {
-  static bool _googleInitialized = false;
-  bool _googleLoading = false;
-  late final AnimationController _animCtrl;
-  late final Animation<double> _fadeAnim;
-  late final Animation<Offset> _slideAnim;
+class _WelcomeScreenState extends State<WelcomeScreen> {
+  bool _googleBusy = false;
 
-  Timer? _dealTimer;
-  int _dealIndex = 0;
+  void _go() =>
+      Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
 
-  /// Top live deals for the preview card (empty until real prices arrive: never sample data).
-  List<Map<String, dynamic>> get _liveDeals {
-    final ps = appState.products;
-    final deals = ps.where((x) => x.dealPct > 0).toList()
-      ..sort((x, y) => y.dealPct.compareTo(x.dealPct));
-    return [
-      for (final x in (deals.isNotEmpty ? deals : ps).take(3))
-        {
-          'title': x.name,
-          'store': x.store,
-          'price': x.price,
-          'saveEn': x.dealPct > 0 ? '-${x.dealPct}%' : '',
-          'saveAr': x.dealPct > 0 ? '-${x.dealPct}%' : '',
-          'icon': categoryIcon(x.category),
-        },
-    ];
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _animCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 850),
-    );
-    _fadeAnim = CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutCubic);
-    _slideAnim = Tween<Offset>(
-      begin: const Offset(0, 0.08),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutCubic));
-
-    _animCtrl.forward();
-
-    _dealTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (mounted) {
-        setState(() => _dealIndex++);
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _dealTimer?.cancel();
-    _animCtrl.dispose();
-    super.dispose();
-  }
-
-  void _enterAsGuest(BuildContext context) {
+  void _guest() {
     HapticFeedback.selectionClick();
     appState.signIn();
-    Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
+    _go();
   }
 
-  void _openPhoneLogin(BuildContext context) {
-    HapticFeedback.lightImpact();
-    Navigator.of(context).push(
-      PageRouteBuilder(
-        pageBuilder: (_, __, ___) => const LoginScreen(),
-        transitionsBuilder: (_, anim, __, child) {
-          return FadeTransition(
-            opacity: anim,
-            child: SlideTransition(
-              position:
-                  Tween<Offset>(
-                    begin: const Offset(0.05, 0),
-                    end: Offset.zero,
-                  ).animate(
-                    CurvedAnimation(parent: anim, curve: Curves.easeOutCubic),
-                  ),
-              child: child,
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  Future<void> _signInWithGoogle(BuildContext context) async {
-    HapticFeedback.lightImpact();
-    setState(() => _googleLoading = true);
-    void fail(String key, [String detail = '']) {
-      if (!mounted) return;
-      setState(() => _googleLoading = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(t(key, {'e': detail}))));
-    }
-
+  Future<void> _google() async {
+    setState(() => _googleBusy = true);
     try {
-      if (!_googleInitialized) {
-        // No serverClientId: the plugin reads default_web_client_id, which the
-        // google-services Gradle plugin generates from the type-3 OAuth client.
-        await GoogleSignIn.instance.initialize();
-        _googleInitialized = true;
+      if (await signInGoogle()) {
+        appState.signIn();
+        if (mounted) _go();
       }
-      final googleUser = await GoogleSignIn.instance.authenticate();
-      final credential = GoogleAuthProvider.credential(
-        idToken: googleUser.authentication.idToken,
-      );
-      await FirebaseAuth.instance.signInWithCredential(credential);
-      if (!mounted) return;
-      appState.signIn();
-      Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
-    } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) {
-        if (mounted) setState(() => _googleLoading = false);
-        return;
-      }
-      final d = (e.description ?? '').toLowerCase();
-      if (e.code == GoogleSignInExceptionCode.clientConfigurationError ||
-          d.contains('client') ||
-          d.contains('developer')) {
-        fail('google_misconfigured');
-      } else if (d.contains('credential') || d.contains('account')) {
-        fail('google_no_account');
-      } else {
-        fail('google_failed', e.description ?? e.code.name);
-      }
-    } on FirebaseAuthException catch (e) {
-      fail('google_failed', e.message ?? e.code);
     } catch (e) {
-      fail('google_failed', '$e');
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(authMessage(e))));
+      }
+    } finally {
+      if (mounted) setState(() => _googleBusy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Reactive((ctx) {
-      final p = palette(ctx);
-      final isAr = appLocale.value.languageCode == 'ar';
-      final deals = _liveDeals;
-      final deal = deals.isEmpty ? null : deals[_dealIndex % deals.length];
+    final p = palette(context);
+    final size = MediaQuery.sizeOf(context);
+    final wide = size.width >= 760;
+    final phoneW = wide ? 155.0 : (size.width * 0.29).clamp(105.0, 128.0);
 
-      return Scaffold(
-        body: Stack(
+    final hero = Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Reactive(
+          (ctx) => Phone3D(width: phoneW, screen: const _MiniApp()),
+        ),
+        SizedBox(width: wide ? 28 : 14),
+        Expanded(
+          child: Center(
+            child: _LinuxPrismEmblem(
+              size: wide ? 210 : (size.width * 0.44).clamp(150.0, 195.0),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    final copy = Column(
+      crossAxisAlignment: wide
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ShaderMask(
+          shaderCallback: (r) =>
+              LinearGradient(colors: [p.text, p.green, p.lavender])
+                  .createShader(r),
+          child: const Text(
+            'Sa3ar  سعر',
+            style: TextStyle(
+              fontSize: 42,
+              fontWeight: FontWeight.w900,
+              color: Colors.white,
+              letterSpacing: -1,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          t('tagline'),
+          textAlign: wide ? TextAlign.start : TextAlign.center,
+          style: TextStyle(fontSize: 15, color: p.muted, height: 1.4),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          alignment: wide ? WrapAlignment.start : WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Positioned(
-              top: -90,
-              left: -60,
-              right: -60,
-              child: Container(
-                height: 320,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  gradient: RadialGradient(
-                    colors: [
-                      p.green.withValues(alpha: 0.16),
-                      p.green.withValues(alpha: 0.0),
-                    ],
-                  ),
-                ),
+            for (final (icon, key) in const [
+              (Icons.document_scanner_rounded, 'feat_scan'),
+              (Icons.auto_awesome_rounded, 'feat_ai'),
+              (Icons.my_location_rounded, 'feat_gps'),
+            ])
+              _Feature(icon: icon, label: t(key)),
+          ],
+        ),
+        const SizedBox(height: 20),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size.fromHeight(54),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+          ),
+          onPressed: () => Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => const LoginScreen())),
+          icon: const Icon(Icons.mail_rounded),
+          label: Text(
+            t('continue_email'),
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ),
+        if (googleWebClientId.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(54),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
               ),
             ),
-            SafeArea(
-              child: FadeTransition(
-                opacity: _fadeAnim,
-                child: SlideTransition(
-                  position: _slideAnim,
+            onPressed: _googleBusy ? null : _google,
+            icon: _googleBusy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text(
+                    'G',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+                  ),
+            label: Text(t('continue_google')),
+          ),
+        ],
+        const SizedBox(height: 6),
+        TextButton(onPressed: _guest, child: Text(t('browse_guest'))),
+      ],
+    );
+    return Scaffold(
+      body: AuroraBackground(
+        horizon: 0.58,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: kMint.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: kMint.withValues(alpha: 0.3),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const _LiveDot(),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Live prices',
+                                style: TextStyle(
+                                  color: mintText(context),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const ThemeMenu(),
+                    const LangToggle(),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ClipRect(
                   child: LayoutBuilder(
-                    // Scrolls only when the screen is too short; Spacers still spread content otherwise.
                     builder: (_, box) => SingleChildScrollView(
-                      physics: const ClampingScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 8,
+                      ),
                       child: ConstrainedBox(
-                        constraints: BoxConstraints(minHeight: box.maxHeight),
-                        child: IntrinsicHeight(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 24),
-                            child: Column(
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 12),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
+                        constraints: BoxConstraints(
+                          minHeight: box.maxHeight - 16,
+                        ),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: wide ? 920 : 480,
+                            ),
+                            child: wide
+                                ? Row(
                                     children: [
-                                      Flexible(
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: p.green.withValues(
-                                              alpha: 0.12,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              20,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Icon(
-                                                Icons.auto_awesome,
-                                                size: 14,
-                                                color: p.green,
-                                              ),
-                                              const SizedBox(width: 6),
-                                              Flexible(
-                                                child: Text(
-                                                  isAr
-                                                      ? 'أفضل سعر مضمون'
-                                                      : 'Smart Price Finder',
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: p.green,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      const LangToggle(),
+                                      Expanded(flex: 6, child: hero),
+                                      const SizedBox(width: 32),
+                                      Expanded(flex: 5, child: copy),
+                                    ],
+                                  )
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      hero,
+                                      const SizedBox(height: 10),
+                                      copy,
                                     ],
                                   ),
-                                ),
-                                const Spacer(),
-                                Container(
-                                  width: 112,
-                                  height: 112,
-                                  decoration: BoxDecoration(
-                                    color: p.card,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: p.green.withValues(alpha: 0.25),
-                                      width: 2,
-                                    ),
-                                    boxShadow: isDark(ctx)
-                                        ? null
-                                        : [
-                                            BoxShadow(
-                                              color: p.green.withValues(
-                                                alpha: 0.15,
-                                              ),
-                                              blurRadius: 24,
-                                              offset: const Offset(0, 8),
-                                            ),
-                                          ],
-                                  ),
-                                  child: ClipOval(
-                                    child: Image.asset(
-                                      'assets/icon/logo.png',
-                                      fit: BoxFit.cover,
-                                      errorBuilder: (_, __, ___) => Icon(
-                                        Icons.local_offer_rounded,
-                                        size: 48,
-                                        color: p.green,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 18),
-                                Text(
-                                  isAr ? 'سعر' : 'Sa3ar',
-                                  style: TextStyle(
-                                    fontSize: 34,
-                                    fontWeight: FontWeight.w900,
-                                    color: p.text,
-                                    letterSpacing: -0.5,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  t('tagline'),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    color: p.muted,
-                                    height: 1.4,
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                Wrap(
-                                  alignment: WrapAlignment.center,
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    for (final (icon, key) in const [
-                                      (
-                                        Icons.storefront_outlined,
-                                        'compare_every_store',
-                                      ),
-                                      (
-                                        Icons.receipt_long_outlined,
-                                        'real_final_price',
-                                      ),
-                                      (
-                                        Icons.notifications_none,
-                                        'price_alerts',
-                                      ),
-                                    ])
-                                      Chip(
-                                        avatar: Icon(
-                                          icon,
-                                          size: 16,
-                                          color: p.green,
-                                        ),
-                                        label: Text(t(key)),
-                                        labelStyle: TextStyle(
-                                          color: p.text,
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                        backgroundColor: p.card,
-                                        side: BorderSide(
-                                          color: p.green.withValues(
-                                            alpha: 0.25,
-                                          ),
-                                        ),
-                                        shape: const StadiumBorder(),
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 18),
-                                if (deal != null)
-                                  Container(
-                                    padding: const EdgeInsets.all(14),
-                                    decoration: cardDecoration(ctx, r: 20),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          width: 42,
-                                          height: 42,
-                                          decoration: BoxDecoration(
-                                            color: p.green.withValues(
-                                              alpha: 0.14,
-                                            ),
-                                            borderRadius: BorderRadius.circular(
-                                              12,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            deal['icon'] as IconData,
-                                            color: p.green,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                deal['title'] as String,
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.w800,
-                                                  fontSize: 14,
-                                                  color: p.text,
-                                                ),
-                                              ),
-                                              Text(
-                                                t('best_overall', {
-                                                  'store':
-                                                      deal['store'] as String,
-                                                }),
-                                                style: TextStyle(
-                                                  fontSize: 12,
-                                                  color: p.muted,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.end,
-                                          children: [
-                                            Text(
-                                              deal['price'] as String,
-                                              style: TextStyle(
-                                                fontWeight: FontWeight.w900,
-                                                fontSize: 15,
-                                                color: p.green,
-                                              ),
-                                            ),
-                                            Text(
-                                              (isAr
-                                                      ? deal['saveAr']
-                                                      : deal['saveEn'])
-                                                  as String,
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.w700,
-                                                color: p.green,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                const Spacer(),
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: 54,
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: p.green,
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(18),
-                                      ),
-                                    ),
-                                    onPressed: _googleLoading
-                                        ? null
-                                        : () => _openPhoneLogin(context),
-                                    icon: const Icon(
-                                      Icons.phone_android_rounded,
-                                    ),
-                                    label: Text(
-                                      t('continue_phone'),
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                                SizedBox(
-                                  width: double.infinity,
-                                  height: 54,
-                                  child: OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      side: BorderSide(
-                                        color: p.muted.withValues(alpha: 0.3),
-                                      ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(18),
-                                      ),
-                                    ),
-                                    onPressed: _googleLoading
-                                        ? null
-                                        : () => _signInWithGoogle(context),
-                                    icon: _googleLoading
-                                        ? SizedBox(
-                                            width: 18,
-                                            height: 18,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                              color: p.green,
-                                            ),
-                                          )
-                                        : const Icon(
-                                            Icons.g_mobiledata_rounded,
-                                            size: 28,
-                                          ),
-                                    label: Text(
-                                      isAr
-                                          ? 'المتابعة باستخدام Google'
-                                          : 'Continue with Google',
-                                      style: TextStyle(
-                                        fontSize: 15,
-                                        fontWeight: FontWeight.w700,
-                                        color: p.text,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                TextButton(
-                                  onPressed: () => _enterAsGuest(context),
-                                  child: Text(
-                                    t('browse_guest'),
-                                    style: TextStyle(
-                                      color: p.muted,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 12),
-                              ],
-                            ),
                           ),
                         ),
                       ),
@@ -516,10 +254,438 @@ class _WelcomeScreenState extends State<WelcomeScreen>
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      );
-    });
+      ),
+    );
   }
 }
+
+/// لوجو تنين Kali Linux المنحني على شكل S بأنترو رسم الليزر وتدرج الألوان (120FPS)
+class _LinuxPrismEmblem extends StatefulWidget {
+  final double size;
+  const _LinuxPrismEmblem({required this.size});
+
+  @override
+  State<_LinuxPrismEmblem> createState() => _LinuxPrismEmblemState();
+}
+
+class _LinuxPrismEmblemState extends State<_LinuxPrismEmblem>
+    with TickerProviderStateMixin {
+  late final _intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1800),
+  )..forward();
+
+  late final _cycle = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 7),
+  )..repeat();
+
+  @override
+  void dispose() {
+    _intro.dispose();
+    _cycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette(context);
+    return GestureDetector(
+      onTap: () {
+        HapticFeedback.mediumImpact();
+        _intro.forward(from: 0.0);
+      },
+      child: RepaintBoundary(
+        child: SizedBox(
+          width: widget.size,
+          height: widget.size * 1.15,
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_intro, _cycle]),
+            builder: (_, __) => CustomPaint(
+              painter: _ArchPrismPainter(
+                intro: Curves.easeOutQuart.transform(_intro.value),
+                phase: _cycle.value * 2 * math.pi,
+                primary: p.green,
+                secondary: p.lavender,
+                dark: isDark(context),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}class _ArchPrismPainter extends CustomPainter {
+  final double intro;
+  final double phase;
+  final Color primary;
+  final Color secondary;
+  final bool dark;
+
+  _ArchPrismPainter({
+    required this.intro,
+    required this.phase,
+    required this.primary,
+    required this.secondary,
+    required this.dark,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final cx = w / 2;
+
+    final pulse = 0.88 + 0.12 * math.sin(phase);
+    canvas.drawCircle(
+      Offset(cx, h * 0.50),
+      w * 0.48 * pulse * intro,
+      Paint()
+        ..shader = ui.Gradient.radial(
+          Offset(cx, h * 0.50),
+          w * 0.48,
+          [
+            primary.withValues(alpha: (dark ? 0.28 : 0.16) * intro),
+            secondary.withValues(alpha: (dark ? 0.14 : 0.08) * intro),
+            Colors.transparent,
+          ],
+          const [0.0, 0.55, 1.0],
+        ),
+    );
+
+    final dragonS = Path()
+      ..moveTo(w * 0.78, h * 0.16)
+      ..quadraticBezierTo(w * 0.64, h * 0.08, w * 0.44, h * 0.11)
+      ..quadraticBezierTo(w * 0.22, h * 0.15, w * 0.18, h * 0.32)
+      ..quadraticBezierTo(w * 0.15, h * 0.47, w * 0.46, h * 0.52)
+      ..lineTo(w * 0.34, h * 0.40)
+      ..quadraticBezierTo(w * 0.58, h * 0.44, w * 0.76, h * 0.55)
+      ..quadraticBezierTo(w * 0.88, h * 0.66, w * 0.76, h * 0.81)
+      ..quadraticBezierTo(w * 0.60, h * 0.93, w * 0.28, h * 0.88)
+      ..quadraticBezierTo(w * 0.12, h * 0.84, w * 0.16, h * 0.72)
+      ..quadraticBezierTo(w * 0.24, h * 0.81, w * 0.52, h * 0.80)
+      ..quadraticBezierTo(w * 0.72, h * 0.78, w * 0.68, h * 0.66)
+      ..quadraticBezierTo(w * 0.64, h * 0.57, w * 0.38, h * 0.54)
+      ..quadraticBezierTo(w * 0.10, h * 0.49, w * 0.12, h * 0.30)
+      ..quadraticBezierTo(w * 0.14, h * 0.10, w * 0.48, h * 0.07)
+      ..quadraticBezierTo(w * 0.68, h * 0.06, w * 0.84, h * 0.14)
+      ..lineTo(w * 0.72, h * 0.19)
+      ..close();
+
+    final c1 = Color.lerp(
+      primary,
+      const Color(0xFF00E5FF),
+      (math.sin(phase) + 1) / 2,
+    )!;
+    final c2 = Color.lerp(
+      secondary,
+      const Color(0xFFFFD54F),
+      (math.cos(phase) + 1) / 2,
+    )!;
+
+    final fillAlpha = const Interval(0.45, 1.0).transform(intro);
+    if (fillAlpha > 0.01) {
+      canvas.drawPath(
+        dragonS.shift(const Offset(4, 6)),
+        Paint()..color = Colors.black.withValues(alpha: 0.45 * fillAlpha),
+      );
+
+      canvas.drawPath(
+        dragonS,
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(w * 0.2, h * 0.1),
+            Offset(w * 0.8, h * 0.9),
+            [
+              c1.withValues(alpha: 0.95 * fillAlpha),
+              Colors.white.withValues(alpha: 0.85 * fillAlpha),
+              c2.withValues(alpha: 0.90 * fillAlpha),
+            ],
+            const [0.0, 0.48, 1.0],
+          ),
+      );
+    }
+
+    final strokePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..shader = ui.Gradient.sweep(
+        Offset(cx, h * 0.50),
+        [c1, Colors.white, c2, c1],
+        const [0.0, 0.3, 0.7, 1.0],
+        TileMode.clamp,
+        0,
+        math.pi * 2,
+      );
+
+    for (final metric in dragonS.computeMetrics()) {
+      final trace = metric.extractPath(0, metric.length * intro);
+      canvas.drawPath(trace, strokePaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ArchPrismPainter old) =>
+      old.intro != intro ||
+      old.phase != phase ||
+      old.primary != primary ||
+      old.secondary != secondary;
+}
+
+class _Feature extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  const _Feature({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: p.card.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: p.green.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: p.green),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              color: p.text,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveDot extends StatefulWidget {
+  const _LiveDot();
+  @override
+  State<_LiveDot> createState() => _LiveDotState();
+}
+
+class _LiveDotState extends State<_LiveDot>
+    with SingleTickerProviderStateMixin {
+  late final _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1000),
+  )..repeat(reverse: true);
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: Tween(begin: 0.3, end: 1.0).animate(_c),
+    child: Container(
+      width: 8,
+      height: 8,
+      decoration: const BoxDecoration(color: kMint, shape: BoxShape.circle),
+    ),
+  );
+}
+class _MiniApp extends StatefulWidget {
+  const _MiniApp();
+  @override
+  State<_MiniApp> createState() => _MiniAppState();
+}
+
+class _MiniAppState extends State<_MiniApp> {
+  Timer? _timer;
+  int _i = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => setState(() => _i++),
+    );
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final deals = appState.products.where((x) => x.dealPct > 0).toList()
+      ..sort((a, b) => b.dealPct.compareTo(a.dealPct));
+    final rows = <Product>[
+      for (var k = 0; k < 4 && deals.isNotEmpty; k++)
+        deals[(_i + k) % deals.length],
+    ];
+    final pal = palette(context);
+    return LayoutBuilder(
+      builder: (_, c) {
+        final u = c.maxWidth / 180;
+        TextStyle s(
+          double size, {
+          Color color = Colors.white,
+          FontWeight w = FontWeight.w600,
+        }) => TextStyle(
+          fontSize: size * u,
+          color: color,
+          fontWeight: w,
+          height: 1.15,
+        );
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color.lerp(pal.chip, Colors.black, 0.6)!,
+                const Color(0xFF07090C),
+              ],
+            ),
+          ),
+          padding: EdgeInsets.fromLTRB(10 * u, 30 * u, 10 * u, 8 * u),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text("Today's prices", style: s(15, w: FontWeight.w600)),
+              SizedBox(height: 6 * u),
+              Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 8 * u,
+                  vertical: 6 * u,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(20 * u),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.search_rounded,
+                      size: 11 * u,
+                      color: Colors.white70,
+                    ),
+                    SizedBox(width: 4 * u),
+                    Text('RTX 4060', style: s(9, color: Colors.white70)),
+                    const Spacer(),
+                    Icon(
+                      Icons.document_scanner_rounded,
+                      size: 11 * u,
+                      color: kMint,
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(height: 8 * u),
+              for (final (k, x) in rows.indexed)
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 500),
+                  child: Container(
+                    key: ValueKey('${x.id}-$k'),
+                    margin: EdgeInsets.only(bottom: 6 * u),
+                    padding: EdgeInsets.all(5 * u),
+                    decoration: BoxDecoration(
+                      color: k == 0
+                          ? pal.green.withValues(alpha: 0.3)
+                          : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(10 * u),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 26 * u,
+                          height: 26 * u,
+                          child: ProductImage.of(x, radius: 6 * u),
+                        ),
+                        SizedBox(width: 6 * u),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                x.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: s(8),
+                              ),
+                              Text(
+                                x.store,
+                                maxLines: 1,
+                                style: s(7, color: Colors.white54),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              x.price.replaceAll('EGP ', ''),
+                              style: s(8.5, w: FontWeight.w900),
+                            ),
+                            Text(
+                              '-${x.dealPct}%',
+                              style: s(7, color: kMint, w: FontWeight.w800),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (rows.isEmpty)
+                for (var k = 0; k < 4; k++)
+                  Container(
+                    height: 34 * u,
+                    margin: EdgeInsets.only(bottom: 6 * u),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(10 * u),
+                    ),
+                  ),
+              const Spacer(),
+              Center(
+                child: Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 10 * u,
+                    vertical: 5 * u,
+                  ),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: [pal.chip, pal.deep]),
+                    borderRadius: BorderRadius.circular(20 * u),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 10 * u,
+                        color: Colors.white,
+                      ),
+                      SizedBox(width: 4 * u),
+                      Text('Ask Sa3ar AI', style: s(8, w: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+

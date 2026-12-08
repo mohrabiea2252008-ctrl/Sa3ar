@@ -1,104 +1,63 @@
-import 'dart:async';
-
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 
 import '../core/app_state.dart';
+import '../core/cloud.dart';
 import '../core/locale_notifier.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
+import '../widgets/bouncy_tap.dart';
 import '../widgets/lang_toggle.dart';
 import '../widgets/pill_chip.dart';
 import '../widgets/product_card.dart';
-import '../widgets/product_detail.dart' show kScroll;
-import '../widgets/stat_card.dart';
+import '../widgets/product_detail.dart' show kScroll, Stagger, openProduct;
+import '../widgets/home_hero.dart';
 import '../widgets/theme_menu.dart';
+import '../widgets/delivery_locator.dart';
+import '../widgets/near_store.dart';
+import 'assistant_screen.dart';
+import 'scanner_screen.dart';
 
 class SearchScreen extends StatefulWidget {
   final VoidCallback onSeeAll;
-  const SearchScreen({super.key, required this.onSeeAll});
+  final ValueChanged<int>? onTab; // switch bottom tab (quick actions)
+  const SearchScreen({super.key, required this.onSeeAll, this.onTab});
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
 }
 
-class _SearchScreenState extends State<SearchScreen>
-    with SingleTickerProviderStateMixin {
+class _SearchScreenState extends State<SearchScreen> {
   final _search = TextEditingController();
-  late final AnimationController _pulseCtrl;
-  Timer? _hintTimer;
-  int _hintIndex = 0;
-
-  final List<String> _smartHintsEn = [
-    'Search RTX 4060 or Ryzen 7...',
-    'Compare Gaming Laptops...',
-    'Find cheapest DDR5 RAM...',
-    'Track Prebuilt PC deals...',
-  ];
-
-  final List<String> _smartHintsAr = [
-    '\u0627\u0628\u062d\u062b \u0639\u0646 RTX 4060 \u0623\u0648 Ryzen 7...',
-    '\u0642\u0627\u0631\u0646 \u0623\u0633\u0639\u0627\u0631 \u0627\u0644\u0644\u0627\u0628\u062a\u0648\u0628...',
-    '\u0627\u0643\u062a\u0634\u0641 \u0623\u0631\u062e\u0635 \u0631\u0627\u0645\u0627\u062a DDR5...',
-    '\u062a\u0627\u0628\u0639 \u0639\u0631\u0648\u0636 \u0627\u0644\u0643\u0645\u0628\u064a\u0648\u062a\u0631 \u0627\u0644\u062c\u0627\u0647\u0632...',
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    )..repeat(reverse: true);
-
-    _hintTimer = Timer.periodic(const Duration(milliseconds: 2800), (_) {
-      if (mounted && _search.text.isEmpty) {
-        setState(() => _hintIndex = (_hintIndex + 1) % _smartHintsEn.length);
-      }
-    });
-  }
 
   @override
   void dispose() {
-    _hintTimer?.cancel();
-    _pulseCtrl.dispose();
     _search.dispose();
     super.dispose();
-  }
-
-  String _getGreetingTitle(bool isAr) {
-    final user = Firebase.apps.isEmpty
-        ? null
-        : FirebaseAuth.instance.currentUser;
-    if (user != null &&
-        user.displayName != null &&
-        user.displayName!.trim().isNotEmpty) {
-      final firstName = user.displayName!.trim().split(' ').first;
-      return isAr
-          ? '\u0623\u0647\u0644\u0627\u064b\u060c $firstName'
-          : 'Hey, $firstName';
-    }
-    return isAr
-        ? '\u0627\u0642\u062a\u0646\u0635 \u0623\u0641\u0636\u0644 \u0633\u0639\u0631'
-        : 'Hunt Smart';
   }
 
   Future<void> _logout() async {
     HapticFeedback.lightImpact();
     try {
-      await GoogleSignIn.instance.signOut();
-    } catch (_) {}
-    if (Firebase.apps.isNotEmpty) await FirebaseAuth.instance.signOut();
+      await signOutCloud();
+    } catch (_) {} // offline: the local session still ends
     if (!mounted) return;
     appState.signOut();
     Navigator.of(context).pushNamedAndRemoveUntil('/', (_) => false);
   }
 
-  Widget _cat(ProductCategory c, String label, IconData icon) {
+  Future<void> _openScanner() async {
+    final q = await Navigator.of(context)
+        .push<String>(MaterialPageRoute(builder: (_) => const ScannerScreen()));
+    if (q != null && q.isNotEmpty && mounted) {
+      _search.text = q;
+      setState(() {});
+      appState.searchOnline(q);
+    }
+  }
+
+  Widget _cat(ProductCategory c, String label) {
     final n = c == ProductCategory.all
         ? appState.products.length
         : appState.products.where((x) => x.category == c).length;
@@ -106,10 +65,95 @@ class _SearchScreenState extends State<SearchScreen>
       padding: const EdgeInsetsDirectional.only(end: 10),
       child: PillChip(
         label: label,
-        icon: icon,
         count: '$n',
         selected: appState.category == c,
         onTap: () => appState.setCategory(c),
+      ),
+    );
+  }
+
+  /// Omar's product row: accent price, badge beside the store, own hero tag
+  /// (so it never clashes with the Deals tab's tiles).
+  Widget _row(BuildContext ctx, Product item, int i) {
+    final p = palette(ctx);
+    final badge = DiscountBadge.of(item);
+    final tag = 'search_${item.id}_$i';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: BouncyTap(
+        onTap: () => openProduct(ctx, item, heroTag: tag),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: cardDecoration(ctx, r: 18),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 64,
+                height: 64,
+                child: ProductImage.of(item, heroTag: tag),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.text,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    // Wrap, not Row: on narrow phones the badge (up to 148 wide)
+                    // drops below the store instead of overflowing or losing its %.
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          item.store,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.muted, fontSize: 12),
+                        ),
+                        ?badge,
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    item.price,
+                    style: TextStyle(
+                      color: p.green,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (item.oldPrice != null)
+                    Text(
+                      item.oldPrice!,
+                      style: TextStyle(
+                        color: p.muted,
+                        fontSize: 11,
+                        decoration: TextDecoration.lineThrough,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -119,7 +163,6 @@ class _SearchScreenState extends State<SearchScreen>
     return Reactive((ctx) {
       final p = palette(ctx);
       final isAr = appLocale.value.languageCode == 'ar';
-      final hints = isAr ? _smartHintsAr : _smartHintsEn;
       // Store discounts and drops the app recorded itself, biggest first.
       final all = appState.filteredProducts;
       final deals = all.where((x) => x.dealPct > 0).toList()
@@ -142,40 +185,18 @@ class _SearchScreenState extends State<SearchScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                _getGreetingTitle(isAr),
+                                isAr ? 'أسعار النهارده' : "Today's prices",
                                 style: TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w900,
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w600,
                                   color: p.text,
-                                  letterSpacing: -0.5,
                                 ),
                               ),
                               const SizedBox(height: 4),
                               Row(
                                 children: [
-                                  FadeTransition(
-                                    opacity: Tween<double>(
-                                      begin: 0.3,
-                                      end: 1.0,
-                                    ).animate(_pulseCtrl),
-                                    child: Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: p.green,
-                                        shape: BoxShape.circle,
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: p.green.withValues(
-                                              alpha: 0.6,
-                                            ),
-                                            blurRadius: 6,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
+                                  LiveDot(live: appState.busy),
+                                  const SizedBox(width: 8),
                                   Flexible(
                                     child: Text(
                                       appState.statusLine,
@@ -184,7 +205,6 @@ class _SearchScreenState extends State<SearchScreen>
                                       style: TextStyle(
                                         color: p.muted,
                                         fontSize: 13,
-                                        fontWeight: FontWeight.w600,
                                       ),
                                     ),
                                   ),
@@ -202,112 +222,101 @@ class _SearchScreenState extends State<SearchScreen>
                           onPressed: _logout,
                           icon: Icon(
                             Icons.logout_rounded,
-                            color: p.green,
+                            color: p.muted,
                             size: 22,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    GestureDetector(
-                      onTap: widget.onSeeAll,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              p.green.withValues(alpha: 0.16),
-                              p.green.withValues(alpha: 0.05),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: p.green.withValues(alpha: 0.25),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(Icons.bolt_rounded, color: p.green, size: 20),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                t('drops_active', {'n': '${deals.length}'}),
-                                style: TextStyle(
-                                  color: p.text,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            Icon(
-                              Icons.arrow_forward_ios_rounded,
-                              color: p.green,
-                              size: 14,
-                            ),
-                          ],
-                        ),
+                    const SizedBox(height: 24),
+                    // Omar's timing: later indices enter as the portal intro clears.
+                    Stagger(
+                      index: 4,
+                      child: BalanceHeader(
+                        tracked: appState.products.length,
+                        drops: deals.length,
+                        stores: appState.storesWorking,
+                        onDrops: widget.onSeeAll,
                       ),
                     ),
-                    const SizedBox(height: 14),
-                    Container(
-                      height: 60,
-                      padding: const EdgeInsetsDirectional.only(
-                        start: 20,
-                        end: 6,
+                    if (deals.isNotEmpty) ...[
+                      const SizedBox(height: 24),
+                      Stagger(index: 5, child: DealStack(deals: deals)),
+                      const SizedBox(height: 8),
+                      Center(
+                        child: Text(
+                          t('swipe_hint'),
+                          style: TextStyle(color: p.muted, fontSize: 11),
+                        ),
                       ),
-                      decoration: cardDecoration(ctx, r: 30),
+                    ],
+                    const SizedBox(height: 24),
+                    Stagger(
+                      index: 6,
+                      child: QuickActions(
+                        actions: [
+                          (
+                            Icons.document_scanner_outlined,
+                            t('scan'),
+                            _openScanner,
+                          ),
+                          (
+                            Icons.forum_outlined,
+                            t('ask_ai'),
+                            () => showAssistant(ctx, shopChat),
+                          ),
+                          (
+                            Icons.memory_outlined,
+                            t('qa_build'),
+                            () => widget.onTab?.call(1),
+                          ),
+                          (
+                            Icons.sell_outlined,
+                            t('qa_deals'),
+                            widget.onSeeAll,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Stagger(index: 7, child: DeliveryLocator()),
+                    const SizedBox(height: 16),
+                    const Stagger(index: 8, child: NearStoreCard()),
+                    const SizedBox(height: 24),
+                    Container(
+                      height: 56,
+                      padding: const EdgeInsetsDirectional.only(
+                        start: 16,
+                        end: 4,
+                      ),
+                      decoration: cardDecoration(ctx, r: 16),
                       child: Row(
                         children: [
                           Expanded(
-                            child: Stack(
-                              alignment: AlignmentDirectional.centerStart,
-                              children: [
-                                if (_search.text.isEmpty)
-                                  IgnorePointer(
-                                    child: AnimatedSwitcher(
-                                      duration: const Duration(
-                                        milliseconds: 400,
-                                      ),
-                                      transitionBuilder: (child, anim) =>
-                                          FadeTransition(
-                                            opacity: anim,
-                                            child: SlideTransition(
-                                              position: Tween<Offset>(
-                                                begin: const Offset(0, 0.25),
-                                                end: Offset.zero,
-                                              ).animate(anim),
-                                              child: child,
-                                            ),
-                                          ),
-                                      child: Text(
-                                        hints[_hintIndex],
-                                        key: ValueKey('$isAr-$_hintIndex'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: p.muted.withValues(alpha: 0.7),
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                TextField(
-                                  controller: _search,
-                                  onChanged: (val) {
-                                    setState(() {});
-                                    appState.setQuery(val);
-                                  },
-                                  textInputAction: TextInputAction.search,
-                                  onSubmitted: (val) =>
-                                      appState.searchOnline(val),
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
-                                  ),
+                            child: TextField(
+                              controller: _search,
+                              onChanged: (val) {
+                                setState(() {});
+                                appState.setQuery(val);
+                              },
+                              textInputAction: TextInputAction.search,
+                              onSubmitted: (val) {
+                                if (val.trim().isNotEmpty) {
+                                  appState.searchOnline(val.trim());
+                                }
+                              },
+                              decoration: InputDecoration(
+                                border: InputBorder.none,
+                                hintText: t('search_hint'),
+                                hintStyle: TextStyle(
+                                  color: p.muted,
+                                  fontSize: 14,
                                 ),
-                              ],
+                                prefixIcon: Icon(
+                                  Icons.search_rounded,
+                                  color: p.muted,
+                                ),
+                              ),
                             ),
                           ),
                           if (_search.text.isNotEmpty)
@@ -323,18 +332,32 @@ class _SearchScreenState extends State<SearchScreen>
                                 appState.setQuery('');
                               },
                             ),
+                          IconButton(
+                            tooltip: t('scan'),
+                            onPressed: _openScanner,
+                            icon: Icon(
+                              Icons.document_scanner_outlined,
+                              color: p.muted,
+                            ),
+                          ),
                           InkWell(
-                            customBorder: const CircleBorder(),
+                            borderRadius: BorderRadius.circular(12),
                             onTap: () {
                               FocusScope.of(ctx).unfocus();
                               appState.setQuery(_search.text);
                               appState.searchOnline(_search.text);
                             },
-                            child: CircleAvatar(
-                              radius: 24,
-                              backgroundColor: p.chip,
+                            child: Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: p.chip,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              // Arrow, not a second magnifier: the field already has one.
                               child: Icon(
-                                Icons.search_rounded,
+                                Icons.arrow_forward_rounded,
+                                semanticLabel: t('search'),
                                 color: p.chipText,
                               ),
                             ),
@@ -344,7 +367,7 @@ class _SearchScreenState extends State<SearchScreen>
                     ),
                     if (appState.busy)
                       Padding(
-                        padding: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.only(top: 8),
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(4),
                           child: LinearProgressIndicator(
@@ -355,96 +378,49 @@ class _SearchScreenState extends State<SearchScreen>
                       ),
                     const SizedBox(height: 16),
                     SizedBox(
-                      height: 44,
+                      height: 40,
                       child: ListView(
                         scrollDirection: Axis.horizontal,
                         physics: const ClampingScrollPhysics(),
                         children: [
-                          _cat(ProductCategory.all, t('cat_all'), Icons.apps),
-                          _cat(
-                            ProductCategory.laptop,
-                            t('cat_laptops'),
-                            Icons.laptop_mac,
-                          ),
-                          _cat(
-                            ProductCategory.prebuilt,
-                            t('cat_prebuilt'),
-                            Icons.desktop_windows,
-                          ),
-                          _cat(
-                            ProductCategory.gpu,
-                            t('cat_gpu'),
-                            Icons.developer_board,
-                          ),
-                          _cat(ProductCategory.cpu, t('cat_cpu'), Icons.memory),
-                          _cat(
-                            ProductCategory.ram,
-                            t('cat_ram'),
-                            Icons.sd_storage,
-                          ),
-                          _cat(
-                            ProductCategory.monitor,
-                            t('cat_monitor'),
-                            Icons.monitor,
-                          ),
-                          _cat(ProductCategory.tv, t('cat_tv'), Icons.tv),
-                          _cat(
-                            ProductCategory.digital,
-                            t('cat_digital'),
-                            Icons.card_giftcard,
-                          ),
                           for (final (c, key) in const [
+                            (ProductCategory.all, 'cat_all'),
+                            (ProductCategory.laptop, 'cat_laptops'),
+                            (ProductCategory.prebuilt, 'cat_prebuilt'),
+                            (ProductCategory.gpu, 'cat_gpu'),
+                            (ProductCategory.cpu, 'cat_cpu'),
+                            (ProductCategory.ram, 'cat_ram'),
+                            (ProductCategory.monitor, 'cat_monitor'),
+                            (ProductCategory.tv, 'cat_tv'),
+                            (ProductCategory.digital, 'cat_digital'),
                             (ProductCategory.motherboard, 'cat_motherboard'),
                             (ProductCategory.psu, 'cat_psu'),
                             (ProductCategory.pcCase, 'cat_case'),
                             (ProductCategory.cooler, 'cat_cooler'),
                             (ProductCategory.storage, 'cat_storage'),
                           ])
-                            _cat(c, t(key), categoryIcon(c)),
+                            _cat(c, t(key)),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    Text(t('pay_with'), style: TextStyle(color: p.muted)),
+                    const SizedBox(height: 24),
+                    Text(
+                      t('pay_with'),
+                      style: TextStyle(color: p.muted, fontSize: 13),
+                    ),
                     const SizedBox(height: 8),
                     const PayWithRow(),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 32),
                     Row(
                       children: [
-                        Expanded(
-                          child: StatCard(
-                            icon: Icons.inventory_2_outlined,
-                            badge: t('live'),
-                            value: '${appState.products.length}',
-                            label: t('products_tracked'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: StatCard(
-                            icon: Icons.storefront_outlined,
-                            badge: t('offers_badge', {
-                              'n': '${appState.offerCount}',
-                            }),
-                            value: '${appState.storesWorking}',
-                            label: t('stores_compared'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        Icon(Icons.local_fire_department, color: p.red),
-                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             t('hot_deals'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w800,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w600,
                               color: p.text,
                             ),
                           ),
@@ -455,7 +431,7 @@ class _SearchScreenState extends State<SearchScreen>
                             t('see_all'),
                             style: TextStyle(
                               color: p.green,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
@@ -484,12 +460,27 @@ class _SearchScreenState extends State<SearchScreen>
                           itemBuilder: (_, i) => HotDealCard(p: deals[i]),
                         ),
                       ),
-                    const SizedBox(height: 24),
-                    Text(
-                      '${t('all_products')} (${all.length})',
+                    const SizedBox(height: 32),
+                    Text.rich(
+                      TextSpan(
+                        text: t('all_products'),
+                        children: [
+                          TextSpan(
+                            text: '  ${all.length}',
+                            style: TextStyle(
+                              color: p.muted,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w400,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                       style: TextStyle(
                         fontSize: 20,
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w600,
                         color: p.text,
                       ),
                     ),
@@ -498,14 +489,14 @@ class _SearchScreenState extends State<SearchScreen>
                 ),
               ),
               // Built lazily: only rows on screen exist, so hundreds of products scroll smoothly.
+              // Bottom 100 clears the floating nav.
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 100),
                 sliver: SliverList.builder(
                   // No prices yet: skeletons until the first store answers (never sample data).
                   itemCount: all.isEmpty && appState.isLoading ? 6 : all.length,
-                  itemBuilder: (_, i) => all.isEmpty
-                      ? const SkeletonTile()
-                      : ProductTile(p: all[i]),
+                  itemBuilder: (ctx, i) =>
+                      all.isEmpty ? const SkeletonTile() : _row(ctx, all[i], i),
                 ),
               ),
             ],

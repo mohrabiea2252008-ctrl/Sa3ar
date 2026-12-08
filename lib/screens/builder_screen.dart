@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../core/app_state.dart';
 import '../core/build_state.dart';
 import '../core/locale_notifier.dart';
+import '../core/share_build.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart' show ProductCategory;
@@ -16,6 +17,9 @@ import '../engine/core.dart' as eng;
 import '../widgets/pill_chip.dart';
 import '../widgets/product_card.dart';
 import '../widgets/product_detail.dart';
+import '../widgets/ai_orb.dart';
+import '../widgets/bouncy_tap.dart';
+import 'assistant_screen.dart';
 
 const _slotCat = {
   Slot.cpu: ProductCategory.cpu,
@@ -64,54 +68,59 @@ class BuilderScreen extends StatelessWidget {
     builder: (context, _) {
       final pal = palette(context);
       final parts = buildState.parts;
-      return Scrollbar(
-        child: CustomScrollView(
-          physics: kScroll,
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-              sliver: SliverList.list(
-                children: [
-                  Text(
-                    t('builder_title'),
-                    style: TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w800,
-                      color: pal.text,
+      return RefreshIndicator(
+        onRefresh: () => appState.refresh(force: true),
+        child: Scrollbar(
+          child: CustomScrollView(
+            physics: kScroll,
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+                sliver: SliverList.list(
+                  children: [
+                    Text(
+                      t('builder_title'),
+                      style: TextStyle(
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        color: pal.text,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(t('builder_sub'), style: TextStyle(color: pal.muted)),
-                  const SizedBox(height: 16),
-                  _Totals(parts: parts),
-                  const SizedBox(height: 12),
-                  const _BudgetCard(),
-                  const SizedBox(height: 12),
-                  _Checks(checks: buildState.checks),
-                ],
+                    const SizedBox(height: 4),
+                    Text(t('builder_sub'), style: TextStyle(color: pal.muted)),
+                    const SizedBox(height: 16),
+                    const _AiBuildButton(),
+                    const SizedBox(height: 12),
+                    _Totals(parts: parts),
+                    const SizedBox(height: 12),
+                    const _BudgetCard(),
+                    const SizedBox(height: 12),
+                    _Checks(checks: buildState.checks),
+                  ],
+                ),
               ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-              sliver: SliverList.builder(
-                itemCount: Slot.values.length,
-                itemBuilder: (_, i) {
-                  final s = Slot.values[i];
-                  final p = parts[s];
-                  // Keyed by part, so a new pick (or a generated build) animates in.
-                  return Stagger(
-                    key: ValueKey('${s.name}|${p?.id}'),
-                    index: i,
-                    child: _SlotCard(slot: s, part: p),
-                  );
-                },
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+                sliver: SliverList.builder(
+                  itemCount: Slot.values.length,
+                  itemBuilder: (_, i) {
+                    final s = Slot.values[i];
+                    final p = parts[s];
+                    // Keyed by part, so a new pick (or a generated build) animates in.
+                    return Stagger(
+                      key: ValueKey('${s.name}|${p?.id}'),
+                      index: i,
+                      child: _SlotCard(slot: s, part: p),
+                    );
+                  },
+                ),
               ),
-            ),
-            const SliverPadding(
-              padding: EdgeInsets.fromLTRB(20, 12, 20, 28),
-              sliver: SliverToBoxAdapter(child: _CartCard()),
-            ),
-          ],
+              const SliverPadding(
+                padding: EdgeInsets.fromLTRB(20, 12, 20, 28),
+                sliver: SliverToBoxAdapter(child: _CartCard()),
+              ),
+            ],
+          ),
         ),
       );
     },
@@ -245,6 +254,118 @@ class _Totals extends StatelessWidget {
           Text(
             t('psu_rec', {'w': '$rec'}),
             style: TextStyle(color: pal.muted, fontSize: 12),
+          ),
+          if (parts[Slot.cpu] != null && parts[Slot.gpu] != null)
+            _Balance(
+              cpu: _priceOf(parts[Slot.cpu]!),
+              gpu: _priceOf(parts[Slot.gpu]!),
+            ),
+          if (parts.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: pal.text,
+                minimumSize: const Size.fromHeight(44),
+                side: BorderSide(color: pal.text.withValues(alpha: 0.16)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(vibe(context).radius(12)),
+                ),
+              ),
+              onPressed: () => shareCurrentBuild(context),
+              icon: const Icon(Icons.share_outlined, size: 18),
+              label: Text(t('share_whatsapp')),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+double _priceOf(eng.Product p) =>
+    buildState.cart.split?.pick[p]?.base ?? cheapest(p) ?? 0;
+
+/// CPU/GPU balance meter: the marker is the GPU's share of their price, the
+/// tinted band is the balanced range for gaming.
+class _Balance extends StatelessWidget {
+  final double cpu, gpu;
+  const _Balance({required this.cpu, required this.gpu});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = palette(context);
+    final b = gpuBalance(cpu, gpu);
+    final ok = b.key == 'balance_ok';
+    final small = TextStyle(color: pal.muted, fontSize: 11);
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(t('balance'), style: TextStyle(color: pal.muted, fontSize: 12)),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 12,
+            child: LayoutBuilder(
+              builder: (_, c) {
+                final w = c.maxWidth;
+                BoxDecoration bar(Color color) => BoxDecoration(
+                  color: color,
+                  borderRadius: BorderRadius.circular(4),
+                );
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(end: b.share),
+                  duration: const Duration(milliseconds: 600),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, v, __) => Stack(
+                    children: [
+                      Positioned.fill(
+                        top: 2,
+                        bottom: 2,
+                        child: DecoratedBox(
+                          decoration: bar(pal.sage.withValues(alpha: 0.3)),
+                        ),
+                      ),
+                      PositionedDirectional(
+                        start: w * 0.55,
+                        width: w * 0.23,
+                        top: 2,
+                        bottom: 2,
+                        child: DecoratedBox(
+                          decoration: bar(pal.green.withValues(alpha: 0.35)),
+                        ),
+                      ),
+                      PositionedDirectional(
+                        start: (w * v - 2).clamp(0.0, math.max(0.0, w - 4)),
+                        width: 4,
+                        top: 0,
+                        bottom: 0,
+                        child: DecoratedBox(
+                          decoration: bar(ok ? pal.green : pal.lavender),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Text('CPU', style: small),
+              const Spacer(),
+              Text('GPU', style: small),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            t(b.key),
+            style: TextStyle(
+              color: ok ? pal.text : pal.lavender,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ],
       ),
@@ -541,6 +662,7 @@ void _pickPart(BuildContext context, Slot slot) {
   final options = buildState.options(slot);
   showModalBottomSheet<void>(
     context: context,
+    sheetAnimationStyle: kSheetMotion,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: true,
@@ -818,6 +940,64 @@ class _CartCard extends StatelessWidget {
               ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// Opens the AI builder chat: describe the PC, the AI fills this builder.
+class _AiBuildButton extends StatelessWidget {
+  const _AiBuildButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = palette(context);
+    return BouncyTap(
+      scale: 0.97,
+      onTap: () => showAssistant(context, builderChat),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(
+            colors: [pal.chip, pal.deep],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.25),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            const AiOrb(size: 44),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    t('ai_build_btn'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w900,
+                      fontSize: 15,
+                    ),
+                  ),
+                  Text(
+                    t('ai_bsug_1'),
+                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_rounded, color: Colors.white),
+          ],
+        ),
       ),
     );
   }

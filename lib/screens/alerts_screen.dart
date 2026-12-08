@@ -17,35 +17,60 @@ class AlertsScreen extends StatelessWidget {
       return ListView(
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
         children: [
-          Text(
-            t('your_alerts'),
+          Text.rich(
+            TextSpan(
+              text: t('your_alerts'),
+              children: [
+                if (alerts.isNotEmpty)
+                  TextSpan(
+                    text: '  ${alerts.length}',
+                    style: TextStyle(
+                      color: p.muted,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w400,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+              ],
+            ),
             style: TextStyle(
-              fontSize: 30,
-              fontWeight: FontWeight.w800,
+              fontSize: 28,
+              fontWeight: FontWeight.w600,
               color: p.text,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
           if (alerts.isEmpty)
             Container(
-              padding: const EdgeInsets.all(20),
-              decoration: cardDecoration(ctx),
-              child: Text(
-                t('no_alerts'),
-                style: TextStyle(color: p.muted, fontSize: 16),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+              decoration: cardDecoration(ctx, r: 16),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.notifications_none_rounded,
+                    size: 32,
+                    color: p.muted,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    t('no_alerts'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: p.muted, fontSize: 15, height: 1.5),
+                  ),
+                ],
               ),
             ),
           for (final a in alerts)
             Container(
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(12),
-              decoration: cardDecoration(ctx),
+              decoration: cardDecoration(ctx, r: 16),
               child: Row(
                 children: [
                   SizedBox(
                     width: 56,
                     height: 56,
-                    child: ProductImage.of(a, radius: 12),
+                    child: ProductImage.of(a, radius: 8),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -57,10 +82,12 @@ class AlertsScreen extends StatelessWidget {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w500,
+                            height: 1.3,
                             color: p.text,
                           ),
                         ),
+                        const SizedBox(height: 4),
                         Text(
                           a.store,
                           style: TextStyle(color: p.muted, fontSize: 13),
@@ -68,11 +95,13 @@ class AlertsScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(width: 8),
                   Text(
                     a.price,
                     style: TextStyle(
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                       color: p.text,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   IconButton(
