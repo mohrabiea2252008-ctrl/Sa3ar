@@ -12,6 +12,7 @@ class AppPalette {
   final Color chip;
   final Color chipText;
   final Color lavender;
+  final Color deep;
 
   const AppPalette({
     required this.bg,
@@ -24,44 +25,194 @@ class AppPalette {
     required this.chip,
     required this.chipText,
     required this.lavender,
+    required this.deep,
   });
 }
 
-const lightPalette = AppPalette(
-  bg: Color(0xFFEEF5EE),
-  card: Colors.white,
-  text: Color(0xFF1E2A22),
-  muted: Color(0xFF6E7F72),
-  green: Color(0xFF4B7655),
-  sage: Color(0xFFA3BFA0),
-  red: Color(0xFFD9534F),
-  chip: Color(0xFF1E2A22),
+// Neutral backgrounds + one accent colour the user picks with a hue slider
+// (Settings -> Colour). `green` is the accent, `sage` its soft tint, `chip` the
+// deep accent for filled buttons, `deep` a darker step of the same hue for card
+// gradients, `lavender` a neighbouring hue (+24°, Omar's neon two-tone: a second
+// chart series, tags, the space scene and the intro).
+Color _hsl(double h, double s, double l) =>
+    HSLColor.fromAHSL(1, h % 360, s, l).toColor();
+
+/// [_hsl], lightened until it reads as text on the dark card at 4.5:1.
+/// Blue and violet hues are dark at the same lightness, so a fixed L is not enough.
+Color onDark(double h, double s, double l) {
+  final card = const Color(0xFF0C1222).computeLuminance();
+  var c = _hsl(h, s, l);
+  while ((c.computeLuminance() + 0.05) / (card + 0.05) < 4.5 && l < 0.95) {
+    c = _hsl(h, s, l += 0.02);
+  }
+  return c;
+}
+
+/// [_hsl], darkened until white text on it (or it as text on white) reaches 4.5:1.
+/// Yellow and lime hues are bright at the same lightness, so a fixed L is not enough.
+Color onWhite(double h, double s, double l) {
+  var c = _hsl(h, s, l);
+  while ((1.05 / (c.computeLuminance() + 0.05)) < 4.5 && l > 0.05) {
+    c = _hsl(h, s, l -= 0.02);
+  }
+  return c;
+}
+
+/// Hue value that means the "White" accent: no hue, the accent becomes ink
+/// (near-black) in light mode and pure white in dark mode.
+const kWhiteAccent = -1.0;
+
+AppPalette lightPaletteFor(double h) {
+  final c = h < 0 ? 0.0 : 1.0; // White accent: same lightness ramp, zero chroma
+  return AppPalette(
+    bg: const Color(0xFFF3F7FB),
+    card: Colors.white,
+    text: const Color(0xFF0A111F),
+    muted: const Color(0xFF52627A),
+    green: onWhite(h, 0.85 * c, h < 0 ? 0.15 : 0.40),
+    sage: _hsl(h, 0.70 * c, 0.92),
+    red: const Color(0xFFD13438),
+    chip: onWhite(h, 0.85 * c, h < 0 ? 0.12 : 0.32),
+    chipText: Colors.white,
+    lavender: _hsl((h + 24) % 360, 0.75 * c, 0.56),
+    deep: onWhite(h, 0.75 * c, h < 0 ? 0.06 : 0.22),
+  );
+}
+
+// Omar's neon look: deep navy-black surfaces, saturated accent.
+AppPalette darkPaletteFor(double h) => AppPalette(
+  bg: const Color(0xFF050811),
+  card: const Color(0xFF0C1222),
+  text: const Color(0xFFF0F6FF),
+  muted: const Color(0xFF8CA0BE),
+  green: h < 0 ? const Color(0xFFFFFFFF) : onDark(h, 0.92, 0.56),
+  sage: _hsl(h, h < 0 ? 0 : 0.45, 0.18),
+  red: const Color(0xFFFF4D5A),
+  chip: onWhite(h, h < 0 ? 0 : 0.85, 0.36),
   chipText: Colors.white,
-  lavender: Color(0xFFC9C9E6),
+  lavender: _hsl(h < 0 ? 0 : (h + 24) % 360, h < 0 ? 0 : 0.85, 0.55),
+  deep: onWhite(h, h < 0 ? 0 : 0.75, 0.16),
 );
 
-const darkPalette = AppPalette(
-  bg: Color(0xFF101712),
-  card: Color(0xFF1A241E),
-  text: Color(0xFFE6EEE7),
-  muted: Color(0xFF93A397),
-  green: Color(0xFF8DBB98),
-  sage: Color(0xFF3E5C48),
-  red: Color(0xFFE07A76),
-  chip: Color(0xFFA3BFA0),
-  chipText: Color(0xFF101712),
-  lavender: Color(0xFF4A4A6A),
+/// The three interface styles. Each one is a full set of shape, motion and
+/// copy decisions; widgets read them with [vibe] and never branch on taste.
+enum Vibe { formal, playful, gaming }
+
+final appVibe = ValueNotifier<Vibe>(Vibe.formal);
+
+@immutable
+class VibeStyle extends ThemeExtension<VibeStyle> {
+  final Vibe vibe;
+  const VibeStyle(this.vibe);
+
+  bool get gaming => vibe == Vibe.gaming;
+  bool get playful => vibe == Vibe.playful;
+
+  /// Corner radius for a surface that is [r] in the formal style.
+  double radius(double r) => switch (vibe) {
+    Vibe.formal => r,
+    Vibe.playful => r + 6,
+    Vibe.gaming => r >= 12 ? 4 : 2, // cut, HUD-like corners
+  };
+
+  /// Curve for things that move into place.
+  Curve get curve => switch (vibe) {
+    Vibe.formal => Curves.easeOutCubic,
+    Vibe.playful => Curves.easeOutBack, // overshoot is the point here
+    Vibe.gaming => Curves.easeOutQuart, // fast in, hard stop
+  };
+
+  Duration ms(int base) => Duration(
+    milliseconds: switch (vibe) {
+      Vibe.formal => base,
+      Vibe.playful => (base * 1.25).round(),
+      Vibe.gaming => (base * 0.7).round(),
+    },
+  );
+
+  /// How far a pressed control shrinks.
+  double get press => switch (vibe) {
+    Vibe.formal => 0.98,
+    Vibe.playful => 0.92,
+    Vibe.gaming => 0.97,
+  };
+
+  /// Multiplier for the 3D tilt of deal cards.
+  double get tilt => switch (vibe) {
+    Vibe.formal => 1,
+    Vibe.playful => 1.8,
+    Vibe.gaming => 0.5,
+  };
+
+  /// Spring for page snaps: playful bounces, gaming snaps, formal settles.
+  SpringDescription get spring => SpringDescription.withDampingRatio(
+    mass: 0.5,
+    // Stiff enough that a released swipe settles in ~140 ms.
+    stiffness: switch (vibe) {
+      Vibe.formal => 800,
+      Vibe.playful => 600,
+      Vibe.gaming => 1000,
+    },
+    ratio: switch (vibe) {
+      Vibe.formal => 1.0,
+      Vibe.playful => 0.6,
+      Vibe.gaming => 1.1,
+    },
+  );
+
+  @override
+  VibeStyle copyWith({Vibe? vibe}) => VibeStyle(vibe ?? this.vibe);
+
+  @override
+  VibeStyle lerp(VibeStyle? other, double t) => t < 0.5 ? this : other ?? this;
+}
+
+/// Bottom sheets open and close quickly instead of drifting in.
+const kSheetMotion = AnimationStyle(
+  duration: Duration(milliseconds: 220),
+  reverseDuration: Duration(milliseconds: 180),
 );
+
+VibeStyle vibe(BuildContext c) =>
+    Theme.of(c).extension<VibeStyle>() ?? const VibeStyle(Vibe.formal);
+
+/// Accent hue in degrees (0-360). Default: Omar's neon cyan-blue.
+final appAccentHue = ValueNotifier<double>(198)..addListener(_applyHue);
+AppPalette lightPalette = lightPaletteFor(198),
+    darkPalette = darkPaletteFor(198);
+void _applyHue() {
+  lightPalette = lightPaletteFor(appAccentHue.value);
+  darkPalette = darkPaletteFor(appAccentHue.value);
+}
+
+/// Neon cyan highlight (live, success) for dark surfaces and the space scene.
+const kMint = Color(0xFF00D4FF);
+
+/// [kMint] as text: on light surfaces it is ~1.6:1, so light mode uses the accent.
+Color mintText(BuildContext c) => isDark(c) ? kMint : palette(c).green;
 
 bool isDark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
 
 AppPalette palette(BuildContext c) => isDark(c) ? darkPalette : lightPalette;
 
 BoxDecoration cardDecoration(BuildContext c, {double r = 20}) => BoxDecoration(
-  color: palette(c).card,
-  borderRadius: BorderRadius.circular(r),
+  // Translucent in dark mode so the aurora glows through, like frosted glass.
+  color: isDark(c) ? palette(c).card.withValues(alpha: 0.78) : palette(c).card,
+  // Gaming: a brighter accent edge, like a HUD panel. Dark: a faint neon edge.
+  border: vibe(c).gaming
+      ? Border.all(color: palette(c).green.withValues(alpha: 0.35))
+      : isDark(c)
+      ? Border.all(color: palette(c).green.withValues(alpha: 0.12))
+      : null,
+  borderRadius: BorderRadius.circular(vibe(c).radius(r)),
   boxShadow: isDark(c)
-      ? null
+      ? [
+          BoxShadow(
+            color: palette(c).green.withValues(alpha: 0.04),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ]
       : [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.06),
@@ -78,16 +229,30 @@ class AppTheme {
   static ThemeData _build(Brightness b, AppPalette p) {
     final base = ThemeData(
       useMaterial3: true,
+      extensions: [VibeStyle(appVibe.value)],
       brightness: b,
       scaffoldBackgroundColor: p.bg,
-      colorScheme: ColorScheme.fromSeed(seedColor: p.green, brightness: b),
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: p.green,
+        brightness: b,
+        primary: b == Brightness.dark ? p.chip : p.green,
+        onPrimary: Colors.white,
+      ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: p.card,
         indicatorColor: p.sage,
       ),
     );
 
+    // Text/outlined buttons use the accent as text. On dark, `primary` is the fill
+    // shade (`chip`, ~4.2:1 on the navy bg); the bright accent passes 4.5:1.
     return base.copyWith(
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: p.green),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(foregroundColor: p.green),
+      ),
       textTheme: base.textTheme.apply(
         fontFamily: GoogleFonts.cairo().fontFamily,
         bodyColor: p.text,
