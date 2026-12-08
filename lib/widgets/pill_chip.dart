@@ -30,15 +30,22 @@ class PillChip extends StatelessWidget {
     final fg = selected ? p.chipText : p.text;
 
     return BouncyTap(
-      scale: 0.94,
+      scale: 0.97,
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        duration: vibe(context).ms(180),
+        curve: vibe(context).curve,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
-          color: selected ? p.chip : p.card,
-          borderRadius: BorderRadius.circular(30),
+          color: selected ? p.chip : p.card.withValues(alpha: 0.8),
+          borderRadius: BorderRadius.circular(vibe(context).radius(12)),
+          border: Border.all(
+            color: selected
+                ? p.chip
+                : vibe(context).gaming
+                ? p.green.withValues(alpha: 0.3)
+                : p.text.withValues(alpha: 0.08),
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -54,26 +61,17 @@ class PillChip extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: fg, fontWeight: FontWeight.w600),
+                style: TextStyle(color: fg, fontWeight: FontWeight.w500),
               ),
             ),
             if (count != null) ...[
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? p.chipText.withValues(alpha: 0.15)
-                      : p.sage.withValues(alpha: 0.35),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  count!,
-                  style: TextStyle(
-                    color: fg,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                  ),
+              Text(
+                count!,
+                style: TextStyle(
+                  color: selected ? fg.withValues(alpha: 0.75) : p.muted,
+                  fontSize: 12,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],

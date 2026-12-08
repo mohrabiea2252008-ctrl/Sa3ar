@@ -12,6 +12,7 @@ import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
 import '../engine/builder.dart' show Governorate;
+import 'delivery_locator.dart';
 import 'pill_chip.dart';
 import 'product_card.dart';
 
@@ -34,20 +35,27 @@ class RegionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: appState,
-    builder: (context, _) => Wrap(
-      spacing: 8,
-      runSpacing: 8,
+    builder: (context, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final g in Governorate.values)
-          PillChip(
-            label: t('gov_${g.name}'),
-            icon: Icons.local_shipping_outlined,
-            selected: appState.governorate == g,
-            onTap: () {
-              HapticFeedback.selectionClick();
-              appState.setGovernorate(g);
-            },
-          ),
+        const DeliveryLocator(), // GPS picks the region; chips stay for manual choice
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final g in Governorate.values)
+              PillChip(
+                label: t('gov_${g.name}'),
+                icon: Icons.local_shipping_outlined,
+                selected: appState.governorate == g,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  appState.setGovernorate(g);
+                },
+              ),
+          ],
+        ),
       ],
     ),
   );
@@ -115,12 +123,29 @@ class ProductScreen extends StatelessWidget {
                   ),
                   if (head.verdict != null) ...[
                     const SizedBox(height: 10),
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: VerdictChip(
-                        head.verdict!,
-                        t('verdict_${head.verdict!.name}'),
-                      ),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        VerdictChip(
+                          head.verdict!,
+                          t('verdict_${head.verdict!.name}'),
+                        ),
+                        Text(
+                          t(switch (head.verdict!) {
+                            DealVerdict.allTimeLow ||
+                            DealVerdict.greatDeal => 'advice_buy',
+                            DealVerdict.fairPrice => 'advice_fair',
+                            DealVerdict.inflated => 'advice_wait',
+                          }),
+                          style: TextStyle(
+                            color: pal.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: 16),
@@ -233,9 +258,17 @@ class Stagger extends StatelessWidget {
     tween: Tween(begin: 0, end: 1),
     duration: Duration(milliseconds: 260 + 50 * math.min(index, 6)),
     curve: Curves.easeOutCubic,
+    // Rows swing up into place in 3D (perspective + X tilt), not just fade.
     builder: (_, v, c) => Opacity(
       opacity: v,
-      child: Transform.translate(offset: Offset(0, 14 * (1 - v)), child: c),
+      child: Transform(
+        alignment: Alignment.topCenter,
+        transform: Matrix4.identity()
+          ..setEntry(3, 2, 0.0015)
+          ..translateByDouble(0, 18 * (1 - v), 0, 1)
+          ..rotateX(-0.6 * (1 - v)),
+        child: c,
+      ),
     ),
     child: child,
   );
@@ -472,16 +505,39 @@ class _History extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = palette(context);
+    // Last 30 days; points saved before timestamps existed are kept.
+    final now = DateTime.now();
+    final vs = <double>[];
+    final ts = <DateTime?>[];
+    for (var i = 0; i < p.history.length; i++) {
+      final at = i < p.historyTimes.length ? p.historyTimes[i] : null;
+      if (at != null && now.difference(at).inDays > 30) continue;
+      vs.add(p.history[i]);
+      ts.add(at);
+    }
+    final hi = vs.isEmpty ? 0.0 : vs.reduce(math.max);
+    final drop = vs.length < 2 || hi <= 0 ? 0.0 : (hi - vs.last) / hi * 100;
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${t('price_history')} ${t('recorded_by_app')}',
+            '${t('price_history')} · ${t('history_30')} ${t('recorded_by_app')}',
             style: TextStyle(color: pal.muted, fontSize: 12),
           ),
+          if (drop >= 1) ...[
+            const SizedBox(height: 4),
+            Text(
+              t('below_high', {'pct': '${drop.round()}'}),
+              style: TextStyle(
+                color: pal.green,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
-          PriceChart(values: p.history, times: p.historyTimes),
+          PriceChart(values: vs, times: ts),
         ],
       ),
     );

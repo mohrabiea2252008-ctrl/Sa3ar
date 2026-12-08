@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
+
+import '../core/theme.dart';
 
 class BouncyTap extends StatefulWidget {
   final Widget child;
@@ -19,22 +22,25 @@ class BouncyTap extends StatefulWidget {
 
 class _BouncyTapState extends State<BouncyTap>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _anim;
+  // 0 = resting, 1 = fully pressed; driven by a spring, so a release mid-press
+  // carries its velocity instead of restarting a curve.
+  late final AnimationController _ctrl = AnimationController.unbounded(
+    vsync: this,
+  );
 
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 110),
-      reverseDuration: const Duration(milliseconds: 160),
-    );
-    _anim = Tween<double>(
-      begin: 1.0,
-      end: widget.scale,
-    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic));
-  }
+  void _to(double target) => _ctrl.animateWith(
+    SpringSimulation(
+      // Playful lets the card overshoot a little on release; other styles settle flat.
+      SpringDescription.withDampingRatio(
+        mass: 1,
+        stiffness: 700,
+        ratio: vibe(context).playful ? 0.5 : 1,
+      ),
+      _ctrl.value,
+      target,
+      _ctrl.velocity,
+    ),
+  );
 
   @override
   void dispose() {
@@ -45,25 +51,31 @@ class _BouncyTapState extends State<BouncyTap>
   void _down(TapDownDetails _) {
     if (widget.onTap != null) {
       HapticFeedback.selectionClick();
-      _ctrl.forward();
+      _to(1);
     }
   }
 
   void _up(TapUpDetails _) {
-    _ctrl.reverse();
+    _to(0);
     widget.onTap?.call();
   }
 
-  void _cancel() => _ctrl.reverse();
+  void _cancel() => _to(0);
 
   @override
   Widget build(BuildContext context) {
+    final v = vibe(context);
+    // The call site's scale is the formal depth; other styles scale it.
+    final depth = (1 - widget.scale) * (v.playful ? 3 : (v.gaming ? 1.3 : 1));
+    final anim = _ctrl.drive(Tween<double>(begin: 1, end: 1 - depth));
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: _down,
       onTapUp: _up,
       onTapCancel: _cancel,
-      child: ScaleTransition(scale: _anim, child: widget.child),
+      child: MediaQuery.disableAnimationsOf(context)
+          ? widget.child
+          : ScaleTransition(scale: anim, child: widget.child),
     );
   }
 }

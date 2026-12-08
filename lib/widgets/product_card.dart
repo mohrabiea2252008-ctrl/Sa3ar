@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../core/locale_notifier.dart';
+import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
 
@@ -60,18 +62,37 @@ class ProductImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = palette(context);
-    Widget icon([double alpha = 1]) => Center(
-      child: Icon(
-        categoryIcon(category),
-        size: 32,
-        color: p.green.withValues(alpha: alpha),
-      ),
+    // No photo (or the store refused it): a lit tile with the category glyph,
+    // sized to the box, so a missing image still looks intentional.
+    Widget icon([double alpha = 1]) => LayoutBuilder(
+      builder: (_, c) {
+        final side = c.biggest.shortestSide.isFinite
+            ? c.biggest.shortestSide
+            : 72.0;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [p.sage.withValues(alpha: isDark(context) ? 0.9 : 1), p.card],
+            ),
+          ),
+          child: Center(
+            child: Icon(
+              categoryIcon(category),
+              size: (side * 0.42).clamp(16, 48),
+              color: p.green.withValues(alpha: 0.8 * alpha),
+            ),
+          ),
+        );
+      },
     );
 
     final img = ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: ColoredBox(
-        color: p.bg,
+        // Store photos are shot on white; a white tile keeps them clean in dark mode.
+        color: url.isEmpty ? p.bg : Colors.white,
         child: url.isEmpty
             ? icon()
             : LayoutBuilder(
@@ -134,19 +155,19 @@ class VerdictChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette(context);
     final (bg, icon) = switch (verdict) {
-      DealVerdict.allTimeLow => (p.green, Icons.south_rounded),
-      DealVerdict.greatDeal => (
-        p.green.withValues(alpha: 0.75),
-        Icons.thumb_up_alt_outlined,
+      DealVerdict.allTimeLow => (p.chip, Icons.south_rounded),
+      DealVerdict.greatDeal => (p.deep, Icons.thumb_up_alt_outlined),
+      DealVerdict.fairPrice => (
+        const Color(0xFF4A5562),
+        Icons.horizontal_rule_rounded,
       ),
-      DealVerdict.fairPrice => (p.muted, Icons.horizontal_rule_rounded),
-      DealVerdict.inflated => (p.red, Icons.north_rounded),
+      DealVerdict.inflated => (_badgeRed, Icons.north_rounded),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -158,7 +179,7 @@ class VerdictChip extends StatelessWidget {
             style: const TextStyle(
               color: Colors.white,
               fontSize: 12,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
@@ -166,6 +187,9 @@ class VerdictChip extends StatelessWidget {
     );
   }
 }
+
+/// Discount red that keeps white text at 4.5:1 on light and dark surfaces.
+const _badgeRed = Color(0xFFC4313A);
 
 /// Red "-N%" for a store discount; green "↓N%" for a drop the app recorded itself.
 class DiscountBadge extends StatelessWidget {
@@ -180,21 +204,41 @@ class DiscountBadge extends StatelessWidget {
       ? DiscountBadge(percent: p.drop!, drop: true)
       : null;
 
+  /// Badge text per UI style: plain figure, a cheer, or a telemetry readout.
+  static String label(Vibe v, int percent, bool drop) => switch (v) {
+    Vibe.formal => drop ? '↓$percent%' : '−$percent%',
+    Vibe.playful =>
+      '${t(percent >= 50 ? 'fun_steal' : percent >= 25 ? 'fun_saved' : 'fun_nice')} −$percent%',
+    Vibe.gaming => drop ? '▼ Δ$percent%' : '▼ $percent%',
+  };
+
   @override
   Widget build(BuildContext context) {
     final pal = palette(context);
+    final v = vibe(context);
+    final text = label(v.vibe, percent, drop);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: drop ? pal.green : pal.red,
-        borderRadius: BorderRadius.circular(10),
+        color: drop ? pal.chip : _badgeRed,
+        borderRadius: BorderRadius.circular(v.radius(8)),
       ),
+      constraints: const BoxConstraints(maxWidth: 148),
       child: Text(
-        drop ? '↓$percent%' : '-$percent%',
-        style: const TextStyle(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        // Figures read left to right even in Arabic; the cheer follows the locale.
+        textDirection: v.playful && appLocale.value.languageCode == 'ar'
+            ? TextDirection.rtl
+            : TextDirection.ltr,
+        style: TextStyle(
           color: Colors.white,
           fontSize: 12,
-          fontWeight: FontWeight.bold,
+          height: 1.2,
+          fontWeight: FontWeight.w600,
+          fontFamily: v.gaming ? 'monospace' : null,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
@@ -210,19 +254,19 @@ class ProductTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final pal = palette(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 12),
       child: BouncyTap(
-        scale: 0.97,
+        scale: 0.98,
         onTap: () => openProduct(context, p, heroTag: 'tile-${p.id}'),
         child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: cardDecoration(context),
+          padding: const EdgeInsets.all(12),
+          decoration: cardDecoration(context, r: 16),
           child: Row(
             children: [
               SizedBox(
                 width: 72,
                 height: 72,
-                child: ProductImage.of(p, radius: 16, heroTag: 'tile-${p.id}'),
+                child: ProductImage.of(p, radius: 8, heroTag: 'tile-${p.id}'),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -234,8 +278,9 @@ class ProductTile extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w500,
                         fontSize: 15,
+                        height: 1.3,
                         color: pal.text,
                       ),
                     ),
@@ -252,13 +297,14 @@ class ProductTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   if (DiscountBadge.of(p) case final b?) b,
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Text(
                     p.price,
                     style: TextStyle(
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w600,
                       fontSize: 15,
                       color: pal.text,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                   if (p.oldPrice != null)
@@ -291,12 +337,12 @@ class HotDealCard extends StatelessWidget {
     return Padding(
       padding: const EdgeInsetsDirectional.only(end: 12),
       child: BouncyTap(
-        scale: 0.96,
+        scale: 0.98,
         onTap: () => openProduct(context, p, heroTag: 'hot-${p.id}'),
         child: Container(
-          width: 170,
+          width: 168,
           padding: const EdgeInsets.all(12),
-          decoration: cardDecoration(context),
+          decoration: cardDecoration(context, r: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
@@ -306,30 +352,36 @@ class HotDealCard extends StatelessWidget {
                   SizedBox(
                     height: 110,
                     width: double.infinity,
-                    child: ProductImage.of(p, heroTag: 'hot-${p.id}'),
+                    child: ProductImage.of(
+                      p,
+                      radius: 8,
+                      heroTag: 'hot-${p.id}',
+                    ),
                   ),
                   if (DiscountBadge.of(p) case final b?)
-                    PositionedDirectional(top: 6, end: 6, child: b),
+                    PositionedDirectional(top: 4, end: 4, child: b),
                 ],
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 12),
               Text(
                 p.name,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w500,
                   fontSize: 14,
+                  height: 1.3,
                   color: pal.text,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Text(
                 p.price,
                 style: TextStyle(
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w600,
                   fontSize: 15,
                   color: pal.text,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
@@ -373,7 +425,7 @@ class _SkeletonTileState extends State<SkeletonTile>
       ),
     );
     return Padding(
-      padding: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.only(bottom: 12),
       child: AnimatedBuilder(
         animation: _c,
         builder: (_, child) => ShaderMask(
@@ -386,8 +438,8 @@ class _SkeletonTileState extends State<SkeletonTile>
           child: child,
         ),
         child: Container(
-          padding: const EdgeInsets.all(14),
-          decoration: cardDecoration(context),
+          padding: const EdgeInsets.all(12),
+          decoration: cardDecoration(context, r: 16),
           child: Row(
             children: [
               bar(72, 72),
