@@ -171,7 +171,8 @@ class AppState extends ChangeNotifier {
       errorMessage = e.toString();
     }
     notifyListeners();
-    unawaited(refresh());
+    // Saved prices are already showing; let the portal intro finish before the network work.
+    Future.delayed(const Duration(milliseconds: 2200), () => unawaited(refresh()));
     _timer = Timer.periodic(const Duration(minutes: 15), (_) => refresh());
   }
 
@@ -211,8 +212,50 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------------ refresh / search online
-  Future<void> refresh({bool force = false}) async {
-    if (refreshing || !live) return;
+  /// Syncs every store. A call while a sync runs joins it, so a pull-to-refresh
+  /// spinner stays up until the real sync ends.
+  Future<void> refresh({bool force = false}) {
+    if (!live) return Future.value();
+    return _sync ??= _refresh(force).whenComplete(() {
+      _sync = null;
+      if (_again) {
+        _again = false;
+        unawaited(refresh());
+      }
+    });
+  }
+
+  Future<void>? _sync;
+
+  /// Stores being refreshed on their own from the Sources screen.
+  final Set<String> syncing = {};
+
+  /// Refreshes one store and merges its new prices into the catalog.
+  Future<void> refreshStore(String name) async {
+    if (!live || !syncing.add(name)) return; // works during a full sync too
+    notifyListeners();
+    try {
+      final got = await _live.refreshStore(name, (s) {
+        status[s.name] = s;
+        _softNotify();
+      });
+      if (got != null) {
+        _rebuild([..._listings.where((l) => l.store != name), ...got]);
+        await _recordHistory();
+        await _live.saveHistories(_histories);
+      }
+    } catch (e) {
+      errorMessage = e.toString();
+    }
+    syncing.remove(name);
+    notifyListeners();
+  }
+
+  /// Stores that answered with prices in the current or last sync.
+  int get storesUpdated => status.values.where((s) => s.state == 'ok').length;
+  int get storeTotal => _live.sources.length;
+
+  Future<void> _refresh(bool force) async {
     refreshing = true;
     notifyListeners();
     try {
@@ -244,10 +287,6 @@ class AppState extends ChangeNotifier {
     refreshing = false;
     isLoading = false; // even if every store failed: show the empty state, not endless skeletons
     notifyListeners();
-    if (_again) {
-      _again = false;
-      unawaited(refresh());
-    }
   }
 
   /// Searches every store for [q] and adds the results as each store answers.
@@ -280,9 +319,9 @@ class AppState extends ChangeNotifier {
   }
 
   /// Saves a timestamped snapshot of each product's best shelf price, locally and
-  /// (when signed in) to Firestore: whenever it changes, and once a day when it does not.
+  /// (when signed in) to Supabase: whenever it changes, and once a day when it does not.
   /// Not every 15-minute fetch: flat duplicates would crowd real changes out of the
-  /// chart and multiply Firestore writes for nothing.
+  /// chart and multiply cloud writes for nothing.
   Future<void> _recordHistory() async {
     final now = DateTime.now().millisecondsSinceEpoch;
     const day = 24 * 60 * 60 * 1000;
@@ -528,6 +567,39 @@ class AppState extends ChangeNotifier {
     return _filtered;
   }
 
+  /// Best matches for [q] across the whole catalog (scanner + AI tools).
+  List<Product> searchProducts(String q, {int limit = 8}) {
+    final all = products; // refreshes _byId
+    final ranked = [
+      for (final e in _engine.search(q))
+        if (_byId[e.id] case final u?) u,
+    ];
+    final words = q.toLowerCase().split(' ').where((w) => w.length > 1);
+    final list = ranked.isNotEmpty
+        ? ranked
+        : all.where((p) {
+            final n = p.name.toLowerCase();
+            return words.isNotEmpty && words.every(n.contains);
+          }).toList();
+    return list.take(limit).toList();
+  }
+
+  Product? productById(String id) {
+    products; // refreshes _byId
+    return _byId[id];
+  }
+
+  /// Record a scanner result to the signed-in user's history.
+  Future<void> saveScan(String detected, Product? match) async {
+    try {
+      await _repo.saveScan(
+        detected: detected,
+        productId: match?.id,
+        price: match?.total,
+      );
+    } catch (_) {} // offline or guest: the scan still works
+  }
+
   int countFor(ProductCategory c) => c == ProductCategory.all
       ? products.length
       : products.where((p) => p.category == c).length;
@@ -580,9 +652,22 @@ class AppState extends ChangeNotifier {
   String _details(lv.SourceStatus? s) {
     if (s == null || s.state == 'idle') return t('store_pending');
     if (s.state == 'running') return t('store_syncing');
-    if (s.state == 'ok') return t('store_ok', {'n': '${s.count}'});
-    if (s.state == 'no data') return t('store_no_data');
-    return t('store_error');
+    if (s.state == 'ok') {
+      // Answered, but everything was sold out: say so instead of "0 offers".
+      return s.count == 0 && s.hidden > 0
+          ? t('store_sold_out', {'n': '${s.hidden}'})
+          : t('store_ok', {'n': '${s.count}'});
+    }
+    if (s.state == 'no data') {
+      if (s.count > 0) return t('store_cached', {'n': '${s.count}'});
+      if (const {401, 403, 429, 503}.contains(s.http)) {
+        return t('store_blocked', {'code': '${s.http}'});
+      }
+      return t('store_empty');
+    }
+    return s.count > 0
+        ? t('store_error_cached', {'n': '${s.count}'})
+        : t('store_error');
   }
 
   String _delivery(String store) {

@@ -1,6 +1,7 @@
 // The user's PC build: which product sits in each slot, plus budget and use for the
 // auto-builder. Parts come from the live catalog in AppState; the rules live in engine/builder.dart.
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,6 +9,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../engine/builder.dart';
 import '../engine/core.dart' as eng;
 import 'app_state.dart';
+
+/// GPU's share of the CPU + GPU price, and what it means for a gaming build.
+/// Balanced when the GPU costs about 1.2x to 3.5x the CPU (share 0.55 to 0.78).
+/// shortcut: price stands in for speed, swap in benchmark scores if a source is added.
+({double share, String key}) gpuBalance(double cpu, double gpu) {
+  final share = gpu / math.max(1, cpu + gpu);
+  return (
+    share: share,
+    key: share < 0.55
+        ? 'balance_gpu_low'
+        : share > 0.78
+        ? 'balance_cpu_low'
+        : 'balance_ok',
+  );
+}
 
 class BuildState extends ChangeNotifier {
   BuildState() {
