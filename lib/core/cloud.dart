@@ -1,10 +1,15 @@
-// Supabase: auth (email + Google), the database behind the repository, and the
-// "ai" Edge Function that holds the Claude key.
+// Supabase: auth (email, Google, phone), the database behind the repository, and the
+// "ai" Edge Function that holds the Gemini key.
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../engine/live.dart' show latinDigits;
 import 'config.dart';
+import 'strings.dart';
 
 bool _ready = false;
 
@@ -25,10 +30,20 @@ Future<void> initCloud() async {
 
 /// Readable message for the auth errors people actually hit.
 String authMessage(Object e) => switch (e) {
+  AuthException(code: 'invalid_credentials') => t('auth_invalid'),
+  AuthException(code: 'email_not_confirmed') => t('check_email'),
+  AuthException(code: 'user_already_exists' || 'email_exists') => t(
+    'auth_exists',
+  ),
+  AuthException(code: 'weak_password') => t('auth_weak'),
+  AuthException(
+    code: 'over_request_rate_limit' || 'over_email_send_rate_limit',
+  ) =>
+    t('auth_wait'),
+  AuthRetryableFetchException() => t('auth_no_net'),
   AuthException(:final message) => message,
-  _ when !supabaseConfigured =>
-    'Accounts are off: add your Supabase keys in lib/core/config.dart.',
-  _ => 'Could not reach the server. Check your connection and try again.',
+  _ when !supabaseConfigured => t('auth_off'),
+  _ => t('auth_no_net'),
 };
 
 Future<void> signInEmail(String email, String password) async {
@@ -44,8 +59,20 @@ Future<bool> signUpEmail(String email, String password, String name) async {
     password: password,
     data: {'full_name': name.trim()},
   );
+  if (alreadyRegistered(r)) {
+    throw const AuthException(
+      'User already registered',
+      code: 'user_already_exists',
+    );
+  }
   return r.session == null;
 }
+
+/// Supabase does not fail when the email is taken: it answers with a user that
+/// has no identities, and sends no email. Without this check the app would say
+/// "check your email" for a message that never comes.
+bool alreadyRegistered(AuthResponse r) =>
+    r.session == null && (r.user?.identities?.isEmpty ?? false);
 
 bool _googleInit = false;
 
@@ -55,7 +82,10 @@ Future<bool> signInGoogle() async {
   final c = cloud ?? (throw StateError('cloud off'));
   final g = GoogleSignIn.instance;
   if (!_googleInit) {
-    await g.initialize(serverClientId: googleWebClientId);
+    await g.initialize(
+      clientId: isApple(defaultTargetPlatform) ? googleIosClientId : null,
+      serverClientId: googleWebClientId,
+    );
     _googleInit = true;
   }
   try {
@@ -70,6 +100,56 @@ Future<bool> signInGoogle() async {
   } on GoogleSignInException catch (e) {
     if (e.code == GoogleSignInExceptionCode.canceled) return false;
     throw AuthException('Google sign-in failed: ${e.description ?? e.code}');
+  }
+}
+
+/// "01012345678", "+20 101 234 5678" or "00201012345678" -> "+201012345678".
+/// Null when it can't be a phone number.
+String? normalizePhone(String raw) {
+  var s = latinDigits(raw).replaceAll(RegExp(r'[\s\-()]'), '');
+  if (RegExp(r'^20\d{10}$').hasMatch(s)) s = '+$s'; // country code, no plus
+  if (s.startsWith('00')) s = '+${s.substring(2)}';
+  if (!s.startsWith('+')) {
+    if (s.startsWith('0')) s = s.substring(1);
+    s = '+20$s'; // Egypt by default
+  }
+  if (s.startsWith('+20')) {
+    // Egyptian mobiles: 010, 011, 012, 015 + 8 digits.
+    return RegExp(r'^\+201[0125]\d{8}$').hasMatch(s) ? s : null;
+  }
+  return RegExp(r'^\+\d{8,15}$').hasMatch(s) ? s : null;
+}
+
+/// Texts a 6-digit code to [phone] (already normalized). Creates the account
+/// the first time, so there is no separate sign-up.
+Future<void> sendPhoneCode(String phone) async {
+  final c = cloud ?? (throw StateError('cloud off'));
+  await c.auth.signInWithOtp(phone: phone);
+}
+
+Future<void> verifyPhoneCode(String phone, String code) async {
+  final c = cloud ?? (throw StateError('cloud off'));
+  await c.auth.verifyOTP(phone: phone, token: code.trim(), type: OtpType.sms);
+}
+
+bool? _phoneOn;
+
+/// True when the Supabase project has phone sign-in switched on (it needs an
+/// SMS service). The welcome screen only shows the phone button then.
+Future<bool> phoneSignInOn() async {
+  if (_phoneOn != null) return _phoneOn!;
+  if (!supabaseConfigured) return _phoneOn = false;
+  try {
+    final r = await http
+        .get(
+          Uri.parse('$supabaseUrl/auth/v1/settings'),
+          headers: {'apikey': supabaseAnonKey},
+        )
+        .timeout(const Duration(seconds: 6));
+    final ext = (jsonDecode(r.body) as Map)['external'] as Map?;
+    return _phoneOn = ext?['phone'] == true;
+  } catch (_) {
+    return false; // offline: try again next time
   }
 }
 
@@ -88,5 +168,6 @@ String? get firstName {
       .toString()
       .trim();
   if (n.isNotEmpty) return n.split(' ').first;
-  return u.email?.split('@').first;
+  final mail = (u.email ?? '').split('@').first;
+  return mail.isEmpty ? null : mail; // phone accounts have no email
 }

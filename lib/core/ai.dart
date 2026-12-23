@@ -1,4 +1,4 @@
-// Claude through the Supabase "ai" Edge Function (the key never ships in the app).
+// Gemini through the Supabase "ai" Edge Function (the key never ships in the app).
 // The app runs the tool loop itself, because the live catalog lives on the phone.
 import 'dart:async';
 import 'dart:convert';
@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'cloud.dart';
+import 'strings.dart';
 
 class AiException implements Exception {
   final String message;
@@ -30,7 +31,7 @@ class AiReply {
   ];
 }
 
-/// One request to Claude. [format] is a JSON schema for structured output.
+/// One request to Gemini. [format] is a JSON schema for structured output.
 Future<AiReply> askClaude({
   String? system,
   required List<Map<String, dynamic>> messages,
@@ -41,9 +42,7 @@ Future<AiReply> askClaude({
 }) async {
   final c = cloud;
   if (c == null) {
-    throw const AiException(
-      'AI needs Supabase. Add your project keys in lib/core/config.dart.',
-    );
+    throw AiException(t('ai_off'));
   }
   try {
     final r = await c.functions
@@ -70,19 +69,21 @@ Future<AiReply> askClaude({
     final msg = e.details is Map ? (e.details as Map)['error'] : null;
     throw AiException(
       e.status == 404
-          ? 'The AI function is not deployed yet (supabase functions deploy ai).'
-          : msg?.toString() ?? 'AI is unavailable right now (${e.status}).',
+          ? t('ai_unavailable')
+          : e.status == 429
+          ? t(msg.toString().contains('limit') ? 'ai_limit' : 'ai_busy')
+          : t('ai_unavailable'),
     );
   } on TimeoutException {
-    throw const AiException('The AI took too long. Try again.');
+    throw AiException(t('ai_slow'));
   } on AiException {
     rethrow;
   } catch (_) {
-    throw const AiException('No connection to the AI. Check your internet.');
+    throw AiException(t('ai_no_net'));
   }
 }
 
-/// A function Claude may call; [run] returns anything JSON-encodable.
+/// A function Gemini may call; [run] returns anything JSON-encodable.
 class AiTool {
   final String name, description;
   final Map<String, dynamic> schema;
@@ -96,42 +97,88 @@ class AiTool {
   };
 }
 
-/// Multi-turn chat with tools. Keeps Claude's content blocks exactly as returned
+/// Multi-turn chat with tools. Keeps the AI's content blocks exactly as returned
 /// (thinking blocks must be passed back unchanged).
 class AiAgent {
   final String system;
   final List<AiTool> tools;
   final List<Map<String, dynamic>> _history = [];
-  AiAgent({required this.system, required this.tools});
+
+  /// Sends the conversation; tests pass a fake one.
+  late final Future<AiReply> Function(
+    List<Map<String, dynamic>> messages, {
+    required bool answerNow,
+  })
+  _ask;
+
+  AiAgent({
+    required this.system,
+    required this.tools,
+    Future<AiReply> Function(
+      List<Map<String, dynamic>> messages, {
+      required bool answerNow,
+    })?
+    ask,
+  }) {
+    _ask =
+        ask ??
+        (messages, {required answerNow}) => askClaude(
+          system: system,
+          messages: messages,
+          tools: [for (final t in tools) t.definition],
+          answerNow: answerNow,
+        );
+  }
 
   static const _maxMessages = 56; // the Edge Function accepts up to 60
 
   void reset() => _history.clear();
 
+  /// Makes room for one more turn (up to 9 messages) by forgetting the oldest
+  /// questions. A cut only falls on a typed question, so no tool result is left
+  /// without its call.
+  void _dropOldTurns() {
+    while (_history.length > _maxMessages - 9) {
+      final next = _history.indexWhere(
+        (m) => m['role'] == 'user' && m['content'] is String,
+        1,
+      );
+      if (next < 0) return _history.clear();
+      _history.removeRange(0, next);
+    }
+  }
+
   /// Sends [text]; [onTool] fires as each tool runs (for the "thinking" UI).
   Future<String> send(String text, {void Function(String tool)? onTool}) async {
-    if (_history.length > _maxMessages - 8) _history.clear(); // fresh chat
+    _dropOldTurns();
     final start = _history.length;
     _history.add({'role': 'user', 'content': text});
     final byName = {for (final t in tools) t.name: t};
     try {
+      var retried = false;
       const steps = 5; // each step is one AI request; the free Gemini tier has a daily cap
       for (var step = 0; step < steps; step++) {
-        final r = await askClaude(
-          system: system,
-          messages: _history,
-          tools: [for (final t in tools) t.definition],
+        final r = await _ask(
+          _history,
           // Last step: answer with what the tools found instead of searching on.
           answerNow: step == steps - 1,
         );
-        _history.add({'role': 'assistant', 'content': r.content});
         if (r.stopReason == 'refusal') {
-          return "I can't help with that one. Ask me about products, prices or PC builds.";
+          // Nothing of a refused turn stays: an empty reply would make every later request invalid.
+          _history.removeRange(start, _history.length);
+          return t('ai_refused');
         }
         final uses = r.toolUses;
-        if (r.stopReason != 'tool_use' || uses.isEmpty) {
-          return r.text.isEmpty ? '…' : r.text;
+        if (r.text.isEmpty && uses.isEmpty) {
+          // Gemini sometimes answers with nothing. Ask once more; storing the empty
+          // reply would make every later request of this chat invalid.
+          if (retried) throw AiException(t('ai_busy'));
+          retried = true;
+          step--;
+          continue;
         }
+        _history.add({'role': 'assistant', 'content': r.content});
+        if (r.stopReason != 'tool_use' || uses.isEmpty) return r.text;
         final results = <Map<String, dynamic>>[];
         for (final u in uses) {
           final tool = byName[u['name']];
@@ -158,7 +205,8 @@ class AiAgent {
         // All results of one turn go back in a single user message.
         _history.add({'role': 'user', 'content': results});
       }
-      return 'That took too many steps. Try asking more specifically.';
+      _history.removeRange(start, _history.length); // ends without an answer
+      return t('ai_steps');
     } catch (e) {
       // Drop the failed turn so the next message starts from a valid history.
       _history.removeRange(start, _history.length);
