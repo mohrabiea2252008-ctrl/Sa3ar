@@ -9,6 +9,7 @@ enum ProductCategory {
   ram,
   monitor,
   tv,
+  phone,
   digital,
   motherboard,
   psu,
@@ -19,6 +20,9 @@ enum ProductCategory {
 
 /// Sa3ar Deal Score, judged from the app's own recorded price history.
 enum DealVerdict { allTimeLow, greatDeal, fairPrice, inflated }
+
+/// Can it be bought? [soon] = a store announced it, [gone] = tracked, but sold out now.
+enum Stock { forSale, soon, gone }
 
 enum PayMethod { vodafoneCash, instaPay, fawry, card, installments }
 
@@ -47,11 +51,21 @@ class Product {
   final ({double base, double fee, double delivery, double promo})? amounts;
   final PayMethod? paidWith; // method the final price was computed for
   final bool verified; // official store, not a marketplace seller
+  final bool stockKnown; // the store stated its stock; false = not confirmed
+  final double?
+  wasBase; // the store's own "was" price, before fees and delivery
   final String deliveryNote; // e.g. "1-3 days"
   final int? drop; // % the best price fell since the previous reading
   final DealVerdict? verdict; // null until there is enough history
   final List<double> history; // recorded best shelf prices, oldest first
   final List<DateTime?> historyTimes; // same length as history when known
+  final Stock stock;
+  final DateTime? readAt; // when the store was last read for this price
+
+  /// EGP this store saves against the dearest comparable one. Null for a single store.
+  final double? saves;
+
+  bool get forSale => stock == Stock.forSale;
 
   const Product({
     String? id,
@@ -72,11 +86,16 @@ class Product {
     this.amounts,
     this.paidWith,
     this.verified = true,
+    this.stockKnown = true,
+    this.wasBase,
     this.deliveryNote = '',
     this.drop,
     this.verdict,
     this.history = const [],
     this.historyTimes = const [],
+    this.stock = Stock.forSale,
+    this.readAt,
+    this.saves,
   }) : id = id ?? '$name|$store';
 
   /// Store site to send as Referer: some stores block image hotlinking without it.
@@ -110,10 +129,14 @@ class StoreSource {
   final String delivery;
   final bool custom;
 
+  /// Short label of what went wrong ("Timed out", "Store blocked the request"), or ''.
+  final String issue;
+
   const StoreSource({
     required this.name,
     required this.details,
     required this.delivery,
     this.custom = false,
+    this.issue = '',
   });
 }

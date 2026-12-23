@@ -1,7 +1,7 @@
 name: flutter_application_1
 description: "Sa3ar - Egyptian multi-store price tracker"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.2.4+16
 
 environment:
   sdk: ^3.13.5
@@ -28,7 +28,8 @@ dependencies:
   geolocator: ^14.1.2
   geocoding: ^5.0.1
   flutter_displaymode: ^0.7.0
-  audioplayers: ^6.1.0 # portal intro sound
+  audioplayers: ^6.1.0
+  local_auth: ^3.0.4
 
 dev_dependencies:
   flutter_test:
@@ -41,6 +42,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icon/logo.png
+    - assets/demo/snapshot.json
 
 flutter_launcher_icons:
   android: true

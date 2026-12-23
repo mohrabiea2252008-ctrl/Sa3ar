@@ -40,32 +40,50 @@ enum Governorate {
 /// What the builder needs to know about one part, read from its title.
 class Spec {
   final String? socket; // AM4, AM5, LGA1200, LGA1700, LGA1851
-  final int? ddr; // 4 or 5
+  final int? ddr; // 3, 4 or 5 (anything else is not a desktop board/RAM match)
+  final bool laptopRam; // SO-DIMM / LPDDR: never fits a desktop board
   final int watts; // estimated peak draw (CPU, GPU)
   final int? psuWatts; // PSU rated output
   final int? gpuLengthMm; // card length (estimated when the title has none)
   final int?
   caseMaxGpuMm; // longest card a case takes (estimated from size class)
   final int? gb; // RAM or storage capacity
+  final bool
+  registered; // RDIMM: needs a workstation board, and that board needs it
 
   const Spec({
     this.socket,
     this.ddr,
+    this.laptopRam = false,
     this.watts = 0,
     this.psuWatts,
     this.gpuLengthMm,
     this.caseMaxGpuMm,
     this.gb,
+    this.registered = false,
   });
 
   static final _ryzen = RegExp(r'ryzen\s?[3579]\s?-?(\d)(\d{3})');
   static final _intel = RegExp(r'\bi([3579])[- ]?(\d{4,5})([a-z]*)');
   static final _ultra = RegExp(r'ultra\s?[3579]\s?-?(2\d{2})');
-  static final _chipset = RegExp(r'\b([abhxzq])(\d{3})[a-z]?\b');
+  // The suffix is the board size or a variant: B650M, B650EM, B760ITX.
+  static final _chipset = RegExp(r'\b([abhxzq])(\d{3})[a-z]{0,5}\b');
+  static final _threadripper = RegExp(
+    r'threadripper\s*(?:pro)?\s*-?(\d)\d{3}(w?x)',
+  );
+  // Threadripper boards: their names do not follow the one-letter pattern above.
+  static final _bigBoard = RegExp(r'\b(x399|trx40|wrx80|trx50|wrx90)\b');
+  static const _bigSockets = {
+    'x399': 'TR4',
+    'trx40': 'sTRX4',
+    'wrx80': 'sWRX8',
+    'trx50': 'sTR5',
+    'wrx90': 'sTR5',
+  };
   static final _socketWord = RegExp(r'\b(am[45])\b|lga\s?(1200|1700|1851)');
   static final _ddr = RegExp(
-    r'ddr\s?([45])|\bd([45])\b',
-  ); // "DDR5" or "B760M D4"
+    r'ddr\s?([2-5])(?!\d)|\bd([45])\b',
+  ); // "DDR5", "DDR3L" or "B760M D4"
   static final _watt = RegExp(r'\b(\d{3,4})\s?w\b');
   static final _mm = RegExp(r'\b(\d{3})\s?mm\b');
   static final _gbCap = RegExp(r'\b(\d{1,4})\s?gb\b');
@@ -125,8 +143,16 @@ class Spec {
     'B580': 190,
   };
 
+  /// Read once per title: the automatic builder asks for the same part thousands of times.
+  static final _read = <(String, String), Spec>{};
+
   static Spec of(String category, String title) {
-    final t = title.toLowerCase();
+    if (_read.length > 5000) _read.clear();
+    return _read[(category, title)] ??= _of(category, title);
+  }
+
+  static Spec _of(String category, String title) {
+    final t = Classifier.norm(title);
     switch (category) {
       case 'CPU':
         return Spec(socket: cpuSocket(t), watts: _cpuWatts(t));
@@ -138,6 +164,8 @@ class Spec {
         final g = _gbCap.firstMatch(t);
         return Spec(
           ddr: _ddrOf(t),
+          laptopRam: Classifier.isLaptopRam(t) || t.contains('lpddr'),
+          registered: Classifier.registeredRam(t),
           gb: k != null
               ? int.parse(k[1]!) * int.parse(k[2]!)
               : (g == null ? null : int.parse(g[1]!)),
@@ -176,7 +204,19 @@ class Spec {
     return const Spec();
   }
 
+  /// Threadripper 1000/2000 = TR4, 3000 = sTRX4, PRO 3000/5000 = sWRX8, 7000 and up = sTR5.
+  static String? _bigCpuSocket(String t) {
+    final m = _threadripper.firstMatch(t);
+    if (m == null) return null;
+    final gen = int.parse(m[1]!);
+    if (gen >= 7) return 'sTR5';
+    if (gen <= 2) return 'TR4';
+    return m[2] == 'wx' ? 'sWRX8' : 'sTRX4';
+  }
+
   static String? cpuSocket(String t) {
+    final big = _bigCpuSocket(t);
+    if (big != null) return big;
     final w = _socketWord.firstMatch(t);
     if (w != null) return (w[1] ?? 'LGA${w[2]}').toUpperCase();
     final r = _ryzen.firstMatch(t);
@@ -192,14 +232,17 @@ class Spec {
   }
 
   static String? boardSocket(String t) {
-    final w = _socketWord.firstMatch(t);
-    if (w != null) return (w[1] ?? 'LGA${w[2]}').toUpperCase();
+    final big = _bigBoard.firstMatch(t);
+    if (big != null) return _bigSockets[big[1]];
+    // The chipset first: stores mistype the socket ("B860M ... LGA1700").
     for (final m in _chipset.allMatches(t)) {
       final c = '${m[1]}${m[2]}';
       for (final e in _chipsets.entries) {
         if (e.value.contains(c)) return e.key;
       }
     }
+    final w = _socketWord.firstMatch(t);
+    if (w != null) return (w[1] ?? 'LGA${w[2]}').toUpperCase();
     return null;
   }
 
@@ -210,13 +253,15 @@ class Spec {
 
   /// LGA1700 boards come in both DDR4 and DDR5, so only the title can tell.
   static int? _defaultDdr(String? socket) => switch (socket) {
-    'AM4' || 'LGA1200' => 4,
-    'AM5' || 'LGA1851' => 5,
+    'AM4' || 'LGA1200' || 'TR4' || 'sTRX4' || 'sWRX8' => 4,
+    'AM5' || 'LGA1851' || 'sTR5' => 5,
     _ => null,
   };
 
   /// Peak package power, which is what the PSU has to cover.
   static int _cpuWatts(String t) {
+    final big = _bigCpuSocket(t);
+    if (big != null) return big == 'sTR5' ? 350 : 280;
     final unlocked = RegExp(r'\d{4,5}x3d|\d{4,5}x\b|\d{4,5}k[fs]?\b')
         .hasMatch(t);
     if (RegExp(r'ryzen\s?9|\bi9\b|ultra\s?9').hasMatch(t)) {
@@ -232,7 +277,11 @@ class Spec {
   }
 
   static int _gpuWattsOf(String title) {
-    final key = Classifier.modelKey('GPU', title); // e.g. "RTX 4060 TI"
+    // e.g. "RTX 4060 TI"; the memory size does not change the power figure
+    final key = Classifier.modelKey(
+      'GPU',
+      title,
+    )?.replaceFirst(RegExp(r' \d+GB$'), '');
     if (key == null) return 200;
     final parts = key.split(' ');
     final model = parts.skip(1).join(' ');
@@ -242,8 +291,10 @@ class Spec {
   }
 
   static int _caseClearance(String t) {
-    final mm = RegExp(r'(?:gpu|vga|graphics)[^0-9]{0,20}(\d{3})\s?mm')
-        .firstMatch(t);
+    // "435mm GPU, 172mm CPU cooler" or "GPU up to 330mm".
+    final mm =
+        RegExp(r'(\d{3})\s?mm (?:gpu|vga|graphics)').firstMatch(t) ??
+        RegExp(r'(?:gpu|vga|graphics)[^0-9]{0,20}(\d{3})\s?mm').firstMatch(t);
     if (mm != null) return int.parse(mm[1]!);
     if (RegExp(r'full.?tower|e-?atx').hasMatch(t)) return 420;
     if (RegExp(r'mini.?itx|\bitx\b|sff').hasMatch(t)) return 300;
@@ -264,9 +315,15 @@ class Check {
 }
 
 /// Cheapest in-stock shelf price of a product (null when nothing is in stock).
-double? cheapest(Product p) {
-  final b = p.offers.where((o) => o.inStock).map((o) => o.base);
-  return b.isEmpty ? null : b.reduce(math.min);
+double? cheapest(Product p) => cheapestOffer(p)?.base;
+
+/// The offer behind [cheapest].
+Offer? cheapestOffer(Product p) {
+  Offer? best;
+  for (final o in p.offers) {
+    if (o.inStock && (best == null || o.base < best.base)) best = o;
+  }
+  return best;
 }
 
 Spec specOf(Slot s, Product p) => Spec.of(slotCategory[s]!, p.name);
@@ -281,6 +338,12 @@ int systemWatts(Map<Slot, Product> parts) {
 
 /// 40% headroom keeps the PSU near its efficiency sweet spot and covers GPU spikes.
 int recommendedPsu(int watts) => ((watts * 1.4) / 50).ceil() * 50;
+
+/// Sockets whose boards run registered (server) memory.
+bool _takesRdimm(String socket) => socket == 'sTR5' || socket == 'sWRX8';
+
+/// A workstation processor: right for a render farm, never for an automatic build.
+final RegExp _workstationCpu = RegExp('threadripper', caseSensitive: false);
 
 List<Check> checkBuild(Map<Slot, Product> parts) {
   final out = <Check>[];
@@ -304,15 +367,24 @@ List<Check> checkBuild(Map<Slot, Product> parts) {
   }
 
   if (ram != null) {
-    final rd = specOf(Slot.ram, ram).ddr;
+    final rs = specOf(Slot.ram, ram);
+    final rd = rs.ddr;
     final need =
         bs?.ddr ??
         switch (cs?.socket) {
-          'AM4' => 4,
-          'AM5' || 'LGA1851' => 5,
+          'AM4' || 'TR4' || 'sTRX4' || 'sWRX8' => 4,
+          'AM5' || 'LGA1851' || 'sTR5' => 5,
           _ => null,
         };
-    if (rd != null && need != null) {
+    final socket = bs?.socket ?? cs?.socket;
+    if (rs.laptopRam) {
+      // Laptop sticks are shorter (SO-DIMM) and physically do not fit.
+      out.add(const Check('chk_ram_laptop', CheckLevel.error));
+    } else if (rs.registered && socket != null && !_takesRdimm(socket)) {
+      out.add(const Check('chk_ram_server', CheckLevel.error));
+    } else if (!rs.registered && socket == 'sTR5') {
+      out.add(const Check('chk_ram_rdimm', CheckLevel.error));
+    } else if (rd != null && need != null) {
       out.add(
         rd == need
             ? Check('chk_ddr_ok', CheckLevel.ok, {'d': '$rd'})
@@ -321,6 +393,11 @@ List<Check> checkBuild(Map<Slot, Product> parts) {
                 'need': '$need',
               }),
       );
+    } else if (rd == null && need != null) {
+      out.add(const Check('chk_ddr_unknown', CheckLevel.warn));
+    } else if (rd != null && need == null && bs != null) {
+      // LGA1700 boards come in both types and this title does not say which.
+      out.add(const Check('chk_ddr_board', CheckLevel.warn));
     }
   }
 
@@ -454,6 +531,8 @@ Map<Slot, Product> autoBuild(
   bool suitable(Slot s, Product p) => switch (s) {
     Slot.gpu => use != BuildUse.gaming || !_notGamingGpu.hasMatch(p.name),
     Slot.psu => _goodPsu.hasMatch(p.name),
+    Slot.cpu => !_workstationCpu.hasMatch(p.name),
+    Slot.ram => !specOf(s, p).registered,
     _ => true,
   };
   final pools = {
@@ -471,22 +550,35 @@ Map<Slot, Product> autoBuild(
   double price(Product p) => cheapest(p)!;
   final wantRam = use == BuildUse.security ? 32 : 16;
 
+  /// The PSU in [b] (if any) carries everything else in it.
+  bool psuCovers(Map<Slot, Product> b) {
+    final psu = b[Slot.psu];
+    return psu == null ||
+        (specOf(Slot.psu, psu).psuWatts ?? 0) >=
+            recommendedPsu(systemWatts({...b}..remove(Slot.psu)));
+  }
+
   bool fits(Slot s, Product p, Map<Slot, Product> b, {bool capPsu = true}) {
     final sp = specOf(s, p);
     final cpu = b[Slot.cpu], board = b[Slot.motherboard];
     switch (s) {
       case Slot.cpu:
-        return sp.socket != null &&
-            (board == null ||
-                specOf(Slot.motherboard, board).socket == sp.socket);
+        if (sp.socket == null ||
+            (board != null &&
+                specOf(Slot.motherboard, board).socket != sp.socket)) {
+          return false;
+        }
+        return psuCovers({...b, Slot.cpu: p});
       case Slot.motherboard:
         return sp.socket != null &&
-            sp.ddr != null &&
+            (sp.ddr == 4 || sp.ddr == 5) &&
             (cpu == null || specOf(Slot.cpu, cpu).socket == sp.socket) &&
             (b[Slot.ram] == null ||
                 specOf(Slot.ram, b[Slot.ram]!).ddr == sp.ddr);
       case Slot.ram:
-        return sp.ddr != null &&
+        return !sp.laptopRam &&
+            !sp.registered &&
+            (sp.ddr == 4 || sp.ddr == 5) &&
             (sp.gb ?? 0) >= 8 &&
             (board == null || specOf(Slot.motherboard, board).ddr == sp.ddr);
       case Slot.storage:
@@ -504,16 +596,12 @@ Map<Slot, Product> autoBuild(
         return g == null ||
             specOf(Slot.gpu, g).gpuLengthMm! <= sp.caseMaxGpuMm!;
       case Slot.gpu:
-        final c = b[Slot.pcCase], psu = b[Slot.psu];
+        final c = b[Slot.pcCase];
         if (c != null &&
             sp.gpuLengthMm! > specOf(Slot.pcCase, c).caseMaxGpuMm!) {
           return false;
         }
-        if (psu == null) return true;
-        final rest = {...b}..remove(Slot.psu);
-        rest[Slot.gpu] = p;
-        return (specOf(Slot.psu, psu).psuWatts ?? 0) >=
-            recommendedPsu(systemWatts(rest));
+        return psuCovers({...b, Slot.gpu: p});
       case Slot.cooler:
         return true;
     }
@@ -593,25 +681,35 @@ Map<Slot, Product> autoBuild(
           price(b[x]!) - budget * w[x]!,
         ),
       );
-    var moved = false;
-    for (final s in slots) {
-      final others = {...b}..remove(s);
-      final cheaper = options(
-        s,
-        others,
-      ).where((p) => price(p) < price(b[s]!)).toList();
-      if (cheaper.isEmpty) continue;
-      b[s] = cheaper.last; // next step down, not straight to the bottom
-      moved = true;
-      break;
+    // Memory below what the use needs is the last thing to give up.
+    bool stepDown({required bool keepRam}) {
+      for (final s in slots) {
+        final others = {...b}..remove(s);
+        final cheaper = [
+          for (final p in options(s, others))
+            if (price(p) < price(b[s]!) &&
+                !(keepRam && s == Slot.ram && (specOf(s, p).gb ?? 0) < wantRam))
+              p,
+        ];
+        if (cheaper.isEmpty) continue;
+        b[s] = cheaper.last; // next step down, not straight to the bottom
+        return true;
+      }
+      return false;
     }
+
+    final moved = stepDown(keepRam: true) || stepDown(keepRam: false);
     if (!moved) break;
   }
   // A cheaper GPU can need a smaller PSU and vice versa; re-check the PSU at the end.
   final psu = b[Slot.psu];
   if (psu != null && !fits(Slot.psu, psu, {...b}..remove(Slot.psu))) {
     final ok = options(Slot.psu, {...b}..remove(Slot.psu));
-    if (ok.isNotEmpty) b[Slot.psu] = ok.first;
+    // An oversized PSU works; replacing it is not worth going over budget.
+    if (ok.isNotEmpty &&
+        (!psuCovers(b) || buildTotal({...b, Slot.psu: ok.first}) <= budget)) {
+      b[Slot.psu] = ok.first;
+    }
   }
 
   // (4) Leftover money: upgrade in the order that matters most for this use.
@@ -620,10 +718,15 @@ Map<Slot, Product> autoBuild(
     if (cur == null) continue;
     final room = budget - buildTotal(b) + price(cur);
     final others = {...b}..remove(s);
-    final better = options(
-      s,
-      others,
-    ).where((p) => price(p) > price(cur) && price(p) <= room).toList();
+    final gb = specOf(s, cur).gb ?? 0;
+    final better = [
+      for (final p in options(s, others))
+        // Dearer is not better when it holds less (8 GB with lights over 16 GB).
+        if (price(p) > price(cur) &&
+            price(p) <= room &&
+            (specOf(s, p).gb ?? 0) >= gb)
+          p,
+    ];
     if (better.isNotEmpty) b[s] = better.last;
   }
   return b;
@@ -634,7 +737,7 @@ double minimumBuild(List<Product> catalog, BuildUse use) =>
     buildTotal(autoBuild(catalog, 0, use));
 
 double buildTotal(Map<Slot, Product> parts) =>
-    parts.values.fold(0.0, (a, p) => a + (cheapest(p) ?? 0));
+    parts.values.fold<double>(0, (a, p) => a + (cheapest(p) ?? 0));
 
 /// Where each part is bought, and what the whole order costs.
 class CartPlan {
@@ -663,7 +766,7 @@ CartPlan _cost(Map<Product, Offer> pick, PayMethod m, Governorate g) {
   }
   final per = <String, double>{};
   for (final e in byStore.entries) {
-    final sub = e.value.fold(0.0, (a, x) => a + x.value.base);
+    final sub = e.value.fold<double>(0, (a, x) => a + x.value.base);
     final physical = e.value.any(
       (x) => !StoreProfile.isInstant(x.key.category),
     );
@@ -672,14 +775,67 @@ CartPlan _cost(Map<Product, Offer> pick, PayMethod m, Governorate g) {
         : 0.0;
     per[e.key] = sub + ship + StoreProfile.payFee(m, sub);
   }
-  return CartPlan(pick, per.values.fold(0.0, (a, b) => a + b), per);
+  return CartPlan(pick, per.values.fold<double>(0, (a, b) => a + b), per);
 }
 
 List<Offer> _buyable(Product p, PayMethod m) =>
     p.offers.where((o) => o.inStock && o.accepts(m)).toList();
 
-/// Compares the cheapest single store with the cheapest split across stores.
-CartResult optimizeCart(List<Product> items, PayMethod m, Governorate g) {
+/// The cheapest way to buy everything from at most [most] stores, or null when no such
+/// group of stores sells every part. Tries every group of stores.
+CartPlan? _within(
+  Map<Product, List<Offer>> offers,
+  PayMethod m,
+  Governorate g,
+  int most,
+) {
+  // The cheapest offer per part and store; dearer ones at the same store never win.
+  final at = <Product, Map<String, Offer>>{};
+  for (final e in offers.entries) {
+    final by = at[e.key] = <String, Offer>{};
+    for (final o in e.value) {
+      final had = by[o.store];
+      if (had == null || o.base < had.base) by[o.store] = o;
+    }
+  }
+  final stores = {for (final v in at.values) ...v.keys}.toList();
+  CartPlan? best;
+  void attempt(List<String> group) {
+    final pick = <Product, Offer>{};
+    for (final e in at.entries) {
+      Offer? low;
+      for (final s in group) {
+        final o = e.value[s];
+        if (o != null && (low == null || o.base < low.base)) low = o;
+      }
+      if (low == null) return;
+      pick[e.key] = low;
+    }
+    final plan = _cost(pick, m, g);
+    if (best == null || plan.total < best!.total - 0.01) best = plan;
+  }
+
+  void grow(List<String> group, int from) {
+    if (group.isNotEmpty) attempt(group);
+    if (group.length == most) return;
+    for (var i = from; i < stores.length; i++) {
+      grow([...group, stores[i]], i + 1);
+    }
+  }
+
+  grow(const [], 0);
+  return best;
+}
+
+/// Compares the cheapest single store with the cheapest split across stores. The split
+/// uses at most [maxStores], because nobody wants eight deliveries; more only when no
+/// smaller group sells every part.
+CartResult optimizeCart(
+  List<Product> items,
+  PayMethod m,
+  Governorate g, {
+  int maxStores = 3,
+}) {
   if (items.isEmpty) return const CartResult(null, null);
   final offers = {for (final p in items) p: _buyable(p, m)};
   if (offers.values.any((o) => o.isEmpty)) return const CartResult(null, null);
@@ -696,6 +852,14 @@ CartResult optimizeCart(List<Product> items, PayMethod m, Governorate g) {
     if (pick.length != items.length) continue;
     final plan = _cost(pick, m, g);
     if (single == null || plan.total < single.total) single = plan;
+  }
+
+  final few = _within(offers, m, g, maxStores);
+  if (few != null) {
+    return CartResult(
+      single,
+      single != null && few.total >= single.total ? single : few,
+    );
   }
 
   // Start from each part's cheapest shelf price, then move parts between stores while that
@@ -735,11 +899,60 @@ CartResult optimizeCart(List<Product> items, PayMethod m, Governorate g) {
 /// Sa3ar Deal Score from the recorded history of best shelf prices.
 enum DealScore { allTimeLow, greatDeal, fairPrice, inflated }
 
+enum DiscountCheck {
+  /// Lower than every price recorded in the last 30 days.
+  real,
+
+  /// The same price or lower was recorded in the last 30 days: the "sale" is the usual price.
+  seenBefore,
+
+  /// The store's "was" price is above every price recorded in 30 days.
+  inflatedWas,
+}
+
+/// Checks a store's "was X, now Y" against the prices the app recorded itself, like the
+/// EU rule that a discount is measured from the lowest price of the previous 30 days.
+/// [history] is the product's best price per reading and [times] when each was read.
+/// Needs readings from at least a week ago; otherwise there is nothing fair to compare
+/// with and it returns null, as it does when there is no claimed discount.
+({DiscountCheck kind, double low, double high})? checkDiscount(
+  double now,
+  double? was,
+  List<double> history,
+  List<DateTime?> times, {
+  DateTime? today,
+}) {
+  if (was == null || was <= now || history.length != times.length) return null;
+  final t = today ?? DateTime.now();
+  final past = <double>[];
+  var oldest = t;
+  for (var i = 0; i < history.length; i++) {
+    final at = times[i];
+    if (at == null) continue;
+    final age = t.difference(at);
+    if (age.inDays > 30 || age.inHours < 24)
+      continue; // today's reading is "now"
+    past.add(history[i]);
+    if (at.isBefore(oldest)) oldest = at;
+  }
+  if (past.length < 3 || t.difference(oldest).inDays < 7) return null;
+  final low = past.reduce(math.min), high = past.reduce(math.max);
+  final kind = was > high * 1.05
+      ? DiscountCheck.inflatedWas
+      : now < low * 0.99
+      ? DiscountCheck.real
+      : DiscountCheck.seenBefore;
+  return (kind: kind, low: low, high: high);
+}
+
 DealScore? dealScore(List<double> history) {
   if (history.length < 3) return null; // too little data to judge
   final now = history.last;
   final low = history.reduce(math.min);
   final avg = history.reduce((a, b) => a + b) / history.length;
+  final high = history.reduce(math.max);
+  // A price that never moved is the normal price, not a record low.
+  if (high - low <= high * 0.005) return DealScore.fairPrice;
   if (now <= low + 0.01) return DealScore.allTimeLow;
   if (now <= avg * 0.95) return DealScore.greatDeal;
   if (now <= avg * 1.05) return DealScore.fairPrice;

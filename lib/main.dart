@@ -2,16 +2,22 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+
+import 'widgets/adaptive.dart';
+
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/app_state.dart';
+import 'core/bio_lock.dart';
 import 'core/cloud.dart';
 import 'core/locale_notifier.dart';
+import 'core/perf_probe.dart';
 import 'core/theme.dart';
 import 'engine/live.dart' show WebFetchService;
 import 'screens/assistant_screen.dart' show rootNav;
+import 'screens/unlock_screen.dart';
 import 'screens/welcome_screen.dart';
 import 'widgets/app_scaffold.dart';
 import 'widgets/depth_transition.dart';
@@ -26,10 +32,21 @@ void main() async {
   appState.start(); // fetch prices while the welcome screen is showing
   // Returning user: Supabase keeps the session, so skip the welcome screen.
   if (cloudUser != null) appState.signIn();
+  // Fingerprint unlock on: open on the lock screen instead of straight into the app.
+  _startLocked = cloudUser != null && await bioLockOn();
+  if (_startLocked) markBioLockShowing();
   runApp(const Sa3arApp());
+  installBioRelock(rootNav);
+  AppLifecycleListener(
+    onHide: () => appState.setOnScreen(false),
+    onShow: () => appState.setOnScreen(true),
+  );
+  startPerfProbe();
 }
 
-/// Restores the user's accent colour, UI style and light/dark choice, and saves every change.
+bool _startLocked = false;
+
+/// Restores the user's accent colour, UI style, light/dark choice and language, and saves every change.
 Future<void> _loadAccent() async {
   try {
     final sp = await SharedPreferences.getInstance();
@@ -38,8 +55,8 @@ Future<void> _loadAccent() async {
       () => sp.setDouble('accent_hue', appAccentHue.value),
     );
     final v = sp.getString('vibe');
-    appVibe.value = Vibe.values.where((e) => e.name == v).firstOrNull ??
-        appVibe.value;
+    appVibe.value =
+        Vibe.values.where((e) => e.name == v).firstOrNull ?? appVibe.value;
     appVibe.addListener(() => sp.setString('vibe', appVibe.value.name));
     final m = sp.getString('theme_mode');
     appThemeMode.value =
@@ -48,6 +65,8 @@ Future<void> _loadAccent() async {
     appThemeMode.addListener(
       () => sp.setString('theme_mode', appThemeMode.value.name),
     );
+    appState.tab = sp.getInt('tab_v1') ?? 0; // read before the first frame
+    await keepLocale();
   } catch (_) {} // no storage: default colour and style
 }
 
@@ -115,7 +134,7 @@ class Sa3arApp extends StatelessWidget {
                 : TextDirection.ltr,
             child: Stack(
               children: [
-                child!,
+                LandscapeButtons(child: child!),
                 // Hidden browser tabs for stores that block plain requests or render
                 // with JavaScript. App-wide because prices load from the welcome
                 // screen on. Without it every such store silently returns nothing.
@@ -134,12 +153,17 @@ class Sa3arApp extends StatelessWidget {
               ],
             ),
           ),
-          initialRoute: appState.signedIn ? '/home' : '/',
+          initialRoute: _startLocked
+              ? '/unlock'
+              : appState.signedIn
+              ? '/home'
+              : '/',
           // Omar's portal intro plays on whichever screen opens first and again on
           // entering home. Not in `builder` too: a signed-in launch would play it twice.
           routes: {
             '/': (_) => const PortalReveal(child: WelcomeScreen()),
             '/home': (_) => const PortalReveal(child: AppScaffold()),
+            '/unlock': (_) => const PortalReveal(child: UnlockScreen()),
           },
         );
       },
