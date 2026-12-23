@@ -3,6 +3,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
 import 'package:flutter/services.dart';
 
 import '../core/app_state.dart';
@@ -14,11 +15,19 @@ import '../core/theme.dart';
 import '../data/models.dart' show ProductCategory;
 import '../engine/builder.dart';
 import '../engine/core.dart' as eng;
+import '../widgets/adaptive.dart';
+import '../widgets/cart_split.dart';
+import '../widgets/fit_meter.dart';
+import '../widgets/keep_place.dart';
 import '../widgets/pill_chip.dart';
+import '../widgets/press_feel.dart';
 import '../widgets/product_card.dart';
 import '../widgets/product_detail.dart';
 import '../widgets/ai_orb.dart';
 import '../widgets/bouncy_tap.dart';
+import '../widgets/motion.dart';
+import '../widgets/saved_builds.dart';
+import '../widgets/toast.dart';
 import 'assistant_screen.dart';
 
 const _slotCat = {
@@ -54,8 +63,22 @@ Widget _partImage(eng.Product p, ProductCategory c) {
   );
 }
 
-class BuilderScreen extends StatelessWidget {
+class BuilderScreen extends StatefulWidget {
   const BuilderScreen({super.key});
+
+  @override
+  State<BuilderScreen> createState() => _BuilderScreenState();
+}
+
+class _BuilderScreenState extends State<BuilderScreen>
+    with KeepPlace<BuilderScreen> {
+  final _side = ScrollController();
+
+  @override
+  void dispose() {
+    _side.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -65,65 +88,141 @@ class BuilderScreen extends StatelessWidget {
       appLocale,
       appThemeMode,
     ]),
-    builder: (context, _) {
-      final pal = palette(context);
-      final parts = buildState.parts;
-      return RefreshIndicator(
-        onRefresh: () => appState.refresh(force: true),
-        child: Scrollbar(
-          child: CustomScrollView(
-            physics: kScroll,
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-                sliver: SliverList.list(
-                  children: [
-                    Text(
-                      t('builder_title'),
-                      style: TextStyle(
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
-                        color: pal.text,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(t('builder_sub'), style: TextStyle(color: pal.muted)),
-                    const SizedBox(height: 16),
-                    const _AiBuildButton(),
-                    const SizedBox(height: 12),
-                    _Totals(parts: parts),
-                    const SizedBox(height: 12),
-                    const _BudgetCard(),
-                    const SizedBox(height: 12),
-                    _Checks(checks: buildState.checks),
-                  ],
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-                sliver: SliverList.builder(
-                  itemCount: Slot.values.length,
-                  itemBuilder: (_, i) {
-                    final s = Slot.values[i];
-                    final p = parts[s];
-                    // Keyed by part, so a new pick (or a generated build) animates in.
-                    return Stagger(
-                      key: ValueKey('${s.name}|${p?.id}'),
-                      index: i,
-                      child: _SlotCard(slot: s, part: p),
-                    );
-                  },
-                ),
-              ),
-              const SliverPadding(
-                padding: EdgeInsets.fromLTRB(20, 12, 20, 28),
-                sliver: SliverToBoxAdapter(child: _CartCard()),
-              ),
-            ],
+    builder: (context, _) =>
+        isLandscape(context) ? _sideways(context) : _upright(context),
+  );
+
+  // The page in named blocks, so both layouts show the same things and a turn keeps
+  // the reader's place.
+  Widget _head(BuildContext context) {
+    final pal = palette(context);
+    return block(
+      'head',
+      'left',
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            t('builder_title'),
+            style: TextStyle(
+              fontSize: isShort(context) ? 22 : 30,
+              fontWeight: FontWeight.w800,
+              color: pal.text,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(t('builder_sub'), style: TextStyle(color: pal.muted)),
+          const SizedBox(height: 12),
+          const SavedBuilds(),
+          const SizedBox(height: 12),
+          const _AiBuildButton(),
+          const SizedBox(height: 12),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _summary() => [
+    block('totals', 'right', _Totals(parts: buildState.parts)),
+    const SizedBox(height: 12),
+    block('budget', 'right', const _BudgetCard()),
+    if (buildState.parts.isNotEmpty) ...[
+      const SizedBox(height: 12),
+      block('fit', 'right', FitMeter(parts: buildState.parts)),
+    ],
+    const SizedBox(height: 12),
+    block('checks', 'right', _Checks(checks: buildState.checks)),
+  ];
+
+  Widget _slots() => Column(
+    children: [
+      for (final (i, s) in Slot.values.indexed)
+        block(
+          s,
+          'left',
+          // Keyed by part, so a new pick (or a generated build) animates in.
+          Stagger(
+            key: ValueKey('${s.name}|${buildState.parts[s]?.id}'),
+            index: i,
+            child: _SlotCard(slot: s, part: buildState.parts[s]),
           ),
         ),
+    ],
+  );
+
+  Widget _cart() => block('cart', 'right', const _CartCard());
+
+  /// Pull to refresh, and remembers which side the finger moved last.
+  Widget _pane(String name, Widget child) =>
+      NotificationListener<ScrollStartNotification>(
+        onNotification: (n) {
+          if (n.dragDetails != null) lastPane = name;
+          return false;
+        },
+        child: RefreshIndicator(
+          onRefresh: () => appState.refresh(force: true),
+          child: child,
+        ),
       );
-    },
+
+  Widget _upright(BuildContext context) => _pane(
+    'one',
+    Scrollbar(
+      child: SingleChildScrollView(
+        key: const PageStorageKey('builder-up'),
+        primary: true,
+        physics: kScroll,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _head(context),
+            ..._summary(),
+            const SizedBox(height: 4),
+            _slots(),
+            const SizedBox(height: 12),
+            _cart(),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  /// Parts on the left, what they add up to on the right.
+  Widget _sideways(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(
+        child: _pane(
+          'left',
+          SingleChildScrollView(
+            key: const PageStorageKey('builder-left'),
+            primary: true,
+            physics: kScroll,
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [_head(context), _slots()],
+            ),
+          ),
+        ),
+      ),
+      Expanded(
+        child: _pane(
+          'right',
+          SingleChildScrollView(
+            key: const PageStorageKey('builder-right'),
+            controller: _side,
+            physics: kScroll,
+            padding: const EdgeInsetsDirectional.fromSTEB(8, 12, 16, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [..._summary(), const SizedBox(height: 12), _cart()],
+            ),
+          ),
+        ),
+      ),
+    ],
   );
 }
 
@@ -149,7 +248,6 @@ class _Totals extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Expanded(
                 child: Column(
@@ -198,11 +296,11 @@ class _Totals extends StatelessWidget {
                   ],
                 ),
               ),
-              Text(
-                t('parts_count', {'n': '${parts.length}'}),
-                style: TextStyle(color: pal.muted, fontSize: 12),
-              ),
             ],
+          ),
+          Text(
+            t('parts_count', {'n': '${parts.length}'}),
+            style: TextStyle(color: pal.muted, fontSize: 12),
           ),
           const SizedBox(height: 14),
           Row(
@@ -262,18 +360,31 @@ class _Totals extends StatelessWidget {
             ),
           if (parts.isNotEmpty) ...[
             const SizedBox(height: 12),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: pal.text,
-                minimumSize: const Size.fromHeight(44),
-                side: BorderSide(color: pal.text.withValues(alpha: 0.16)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(vibe(context).radius(12)),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ActionButton(
+                  icon: Icons.share_outlined,
+                  label: t('share_whatsapp'),
+                  onPressed: () async {
+                    await shareCurrentBuild(context);
+                    return true;
+                  },
                 ),
-              ),
-              onPressed: () => shareCurrentBuild(context),
-              icon: const Icon(Icons.share_outlined, size: 18),
-              label: Text(t('share_whatsapp')),
+                ActionButton(
+                  icon: Icons.copy_rounded,
+                  label: t('copy_build'),
+                  onPressed: () async {
+                    await copyText(
+                      context,
+                      currentBuildText(),
+                      t('build_copied'),
+                    );
+                    return true;
+                  },
+                ),
+              ],
             ),
           ],
         ],
@@ -406,12 +517,73 @@ class _BudgetCardState extends State<_BudgetCard> {
     super.dispose();
   }
 
-  void _generate() {
+  bool _generate() {
     final b = double.tryParse(_ctrl.text.replaceAll(RegExp(r'[^0-9.]'), ''));
     if (b != null && b > 0) buildState.setBudget(b);
     FocusScope.of(context).unfocus();
-    HapticFeedback.mediumImpact();
-    buildState.generate();
+    final had = buildState.parts.isNotEmpty, undo = buildState.keep();
+    if (!buildState.generate()) {
+      toast(context, t('build_failed'), icon: Icons.info_outline_rounded);
+      return false;
+    }
+    // It replaced parts the user may have picked by hand.
+    if (had) {
+      toast(
+        context,
+        t('build_made', {'n': formatEgp(buildState.delivered)}),
+        icon: Icons.auto_awesome_rounded,
+        onUndo: undo,
+      );
+    }
+    return true;
+  }
+
+  static const _top = 250000.0;
+  double? _drag; // the slider while the finger is on it
+
+  /// From the cheapest full PC in the shops today up to 250,000.
+  Widget _slider(AppPalette pal) {
+    final least = (buildState.minimum / 1000).ceil() * 1000.0;
+    final from = least <= 0 || least >= _top ? 10000.0 : least;
+    final v = (_drag ?? buildState.budget).clamp(from, _top);
+    final small = TextStyle(
+      color: pal.muted,
+      fontSize: 11,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Column(
+      children: [
+        Slider(
+          value: v,
+          min: from,
+          max: _top,
+          label: formatEgp(v),
+          semanticFormatterCallback: formatEgp,
+          onChanged: (x) {
+            final to = ((x / 500).round() * 500.0).clamp(from, _top);
+            if (to == _drag) return;
+            _focus.unfocus();
+            setState(() => _drag = to);
+            _ctrl.text = to.round().toString();
+          },
+          onChangeEnd: (_) {
+            final to = _drag;
+            _drag = null;
+            if (to != null) buildState.setBudget(to);
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(child: Text(formatEgp(from), style: small)),
+              Flexible(child: Text(formatEgp(_top), style: small)),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   // Listens itself: as a const child it is not rebuilt when the parent rebuilds.
@@ -442,7 +614,10 @@ class _BudgetCardState extends State<_BudgetCard> {
             controller: _ctrl,
             focusNode: _focus,
             keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            inputFormatters: [
+              latinDigitsInput,
+              FilteringTextInputFormatter.digitsOnly,
+            ],
             onSubmitted: (_) => _generate(),
             decoration: InputDecoration(
               labelText: t('budget_egp'),
@@ -453,6 +628,8 @@ class _BudgetCardState extends State<_BudgetCard> {
               isDense: true,
             ),
           ),
+          const SizedBox(height: 4),
+          _slider(pal),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -485,27 +662,49 @@ class _BudgetCardState extends State<_BudgetCard> {
           Row(
             children: [
               Expanded(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: pal.chip,
-                    foregroundColor: pal.chipText,
-                    minimumSize: const Size.fromHeight(48),
-                    shape: const StadiumBorder(),
-                  ),
+                child: ActionButton(
+                  filled: true,
+                  icon: Icons.auto_awesome,
+                  label: t('generate'),
                   onPressed: _generate,
-                  icon: const Icon(Icons.auto_awesome),
-                  label: Text(t('generate')),
                 ),
               ),
               if (buildState.parts.isNotEmpty) ...[
                 const SizedBox(width: 8),
-                IconButton(
-                  tooltip: t('clear_build'),
-                  onPressed: () {
-                    HapticFeedback.lightImpact();
-                    buildState.clear();
-                  },
-                  icon: Icon(Icons.delete_sweep_outlined, color: pal.muted),
+                Tooltip(
+                  message: t('hold_to_clear'),
+                  child: HoldToConfirm(
+                    semanticLabel: t('clear_build'),
+                    onTapHint: () => toast(
+                      context,
+                      t('hold_to_clear'),
+                      icon: Icons.touch_app_outlined,
+                    ),
+                    onConfirmed: () => toast(
+                      context,
+                      t('build_cleared'),
+                      icon: Icons.delete_sweep_outlined,
+                      onUndo: buildState.clear(),
+                    ),
+                    builder: (c, v) => SizedBox.square(
+                      dimension: 48,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          CircularProgressIndicator(
+                            value: v,
+                            strokeWidth: 3,
+                            color: pal.red,
+                            backgroundColor: Colors.transparent,
+                          ),
+                          Icon(
+                            Icons.delete_sweep_outlined,
+                            color: v > 0 ? pal.red : pal.muted,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ],
@@ -588,14 +787,29 @@ class _SlotCard extends StatelessWidget {
     final pal = palette(context);
     final p = part;
     final price = p == null ? null : cheapest(p);
+    final width = MediaQuery.sizeOf(context).width;
+    // Two narrow panes, or a small phone: the price goes under the name.
+    final narrow = isLandscape(context) ? width < 760 : width < 350;
+    final cost = price == null
+        ? null
+        : Text(
+            formatEgp(price),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontWeight: FontWeight.w800,
+              color: pal.text,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          );
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        color: pal.card,
-        borderRadius: BorderRadius.circular(18),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => _pickPart(context, slot),
+      child: BouncyTap(
+        onTap: () => _pickPart(context, slot),
+        child: Material(
+          color: pal.card,
+          borderRadius: BorderRadius.circular(18),
+          clipBehavior: Clip.antiAlias,
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Row(
@@ -633,21 +847,23 @@ class _SlotCard extends StatelessWidget {
                           color: p == null ? pal.green : pal.text,
                         ),
                       ),
+                      if (narrow) ?cost,
+                      if (buildState.soldOut(slot))
+                        Text(
+                          t('part_gone'),
+                          style: TextStyle(color: pal.red, fontSize: 12),
+                        ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                if (price != null)
-                  Text(
-                    formatEgp(price),
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      color: pal.text,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  )
-                else
-                  Icon(Icons.add_circle_outline, color: pal.green),
+                if (cost == null)
+                  Icon(Icons.add_circle_outline, color: pal.green)
+                else if (!narrow)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: width * 0.3),
+                    child: cost,
+                  ),
               ],
             ),
           ),
@@ -658,8 +874,16 @@ class _SlotCard extends StatelessWidget {
 }
 
 void _pickPart(BuildContext context, Slot slot) {
-  HapticFeedback.selectionClick();
-  final options = buildState.options(slot);
+  // What fits comes first, cheapest first in each half.
+  final all = buildState.options(slot);
+  final fitting = {
+    for (final p in all)
+      if (buildState.fits(slot, p)) p.id,
+  };
+  final options = [
+    ...all.where((p) => fitting.contains(p.id)),
+    ...all.where((p) => !fitting.contains(p.id)),
+  ];
   showModalBottomSheet<void>(
     context: context,
     sheetAnimationStyle: kSheetMotion,
@@ -705,7 +929,15 @@ void _pickPart(BuildContext context, Slot slot) {
                 ),
               ),
             ),
-            if (options.isEmpty)
+            if (options.isEmpty && appState.isLoading)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                sliver: SliverList.builder(
+                  itemCount: 4,
+                  itemBuilder: (_, _) => const SkeletonTile(),
+                ),
+              )
+            else if (options.isEmpty)
               SliverPadding(
                 padding: const EdgeInsets.all(20),
                 sliver: SliverToBoxAdapter(
@@ -726,7 +958,7 @@ void _pickPart(BuildContext context, Slot slot) {
                 itemCount: options.length,
                 itemBuilder: (_, i) {
                   final p = options[i];
-                  final ok = buildState.fits(slot, p);
+                  final ok = fitting.contains(p.id);
                   return Opacity(
                     opacity: ok ? 1 : 0.45,
                     child: ListTile(
@@ -746,9 +978,17 @@ void _pickPart(BuildContext context, Slot slot) {
                               t('incompatible'),
                               style: TextStyle(color: pal.red),
                             ),
-                      trailing: Text(
-                        formatEgp(cheapest(p)!),
-                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      trailing: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.sizeOf(ctx).width * 0.3,
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            formatEgp(cheapest(p)!),
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
                       ),
                       onTap: () {
                         HapticFeedback.selectionClick();
@@ -780,68 +1020,6 @@ class _CartCard extends StatelessWidget {
   Widget _content(BuildContext context) {
     final pal = palette(context);
     final hasParts = buildState.parts.isNotEmpty;
-    final r = hasParts ? buildState.cart : const CartResult(null, null);
-    Widget plan(
-      String title,
-      CartPlan p, {
-      bool highlight = false,
-    }) => Container(
-      margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: highlight ? pal.sage.withValues(alpha: 0.35) : pal.bg,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: highlight ? pal.green : pal.muted.withValues(alpha: 0.2),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: pal.text,
-                  ),
-                ),
-              ),
-              AnimatedEgp(
-                p.total,
-                format: formatEgp,
-                style: TextStyle(fontWeight: FontWeight.w800, color: pal.text),
-              ),
-            ],
-          ),
-          for (final e in p.perStore.entries)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${e.key} · ${p.pick.values.where((o) => o.store == e.key).length}×',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: pal.muted, fontSize: 12),
-                    ),
-                  ),
-                  Text(
-                    formatEgp(e.value),
-                    style: TextStyle(color: pal.muted, fontSize: 12),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: cardDecoration(context),
@@ -870,74 +1048,9 @@ class _CartCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: Text(t('cart_empty'), style: TextStyle(color: pal.muted)),
             )
-          else if (r.split == null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                t('cart_unavailable'),
-                style: TextStyle(color: pal.muted),
-              ),
-            )
           else ...[
-            if (r.saved > 0)
-              Container(
-                margin: const EdgeInsets.only(top: 8),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: pal.green,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.savings_outlined,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        t('you_save', {'n': formatEgp(r.saved)}),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              )
-            else if (r.single != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  t('single_best'),
-                  style: TextStyle(
-                    color: pal.green,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            if (r.split!.stores.length > 1)
-              plan(
-                t('split_stores', {'n': '${r.split!.stores.length}'}),
-                r.split!,
-                highlight: r.saved > 0,
-              ),
-            if (r.single != null)
-              plan(
-                t('single_store', {'store': r.single!.stores.first}),
-                r.single!,
-                highlight: r.saved == 0,
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(t('no_single'), style: TextStyle(color: pal.muted)),
-              ),
+            const SizedBox(height: 8),
+            CartSplit(buildState.cart, items: buildState.parts.values.toList()),
           ],
         ],
       ),
@@ -967,8 +1080,8 @@ class _AiBuildButton extends StatelessWidget {
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.25),
-              blurRadius: 20,
-              offset: const Offset(0, 8),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
           ],
         ),

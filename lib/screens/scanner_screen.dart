@@ -1,9 +1,12 @@
-// Scan a product with the camera: Claude identifies it from the photo, Sa3ar finds
+// Scan a product with the camera: Gemini identifies it from the photo, Sa3ar finds
 // the closest match in the live catalog (searching the stores when needed) and
 // shows its cheapest price delivered to the user's governorate.
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
+import '../widgets/adaptive.dart';
+
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -17,8 +20,24 @@ import '../widgets/bouncy_tap.dart';
 import '../widgets/delivery_locator.dart';
 import '../widgets/product_card.dart';
 import '../widgets/product_detail.dart' show openProduct;
+import '../widgets/ambient.dart';
 
 enum _Phase { idle, reading, matching, pricing, result, failed }
+
+/// Real type of a picked photo: gallery images can be PNG or WebP, not only JPEG.
+String imageType(Uint8List b) {
+  bool at(int i, List<int> sig) =>
+      b.length >= i + sig.length &&
+      [for (var k = 0; k < sig.length; k++) b[i + k] == sig[k]].every((x) => x);
+  if (at(0, const [0x89, 0x50, 0x4E, 0x47])) return 'image/png';
+  if (at(0, const [0x52, 0x49, 0x46, 0x46]) &&
+      at(8, const [0x57, 0x45, 0x42, 0x50])) {
+    return 'image/webp';
+  }
+  if (at(4, const [0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69]))
+    return 'image/heic';
+  return 'image/jpeg';
+}
 
 class ScannerScreen extends StatefulWidget {
   const ScannerScreen({super.key});
@@ -29,6 +48,7 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen> {
   _Phase _phase = _Phase.idle;
+  bool _picking = false;
   Uint8List? _photo;
   String? _detected, _error;
   List<String> _queries = const [];
@@ -76,24 +96,33 @@ class _ScannerScreenState extends State<ScannerScreen> {
   };
 
   Future<void> _scan(ImageSource src) async {
+    if (_picking) return; // a second tap while the camera is opening
+    _picking = true;
     final XFile? file;
+    final Uint8List bytes;
     try {
       file = await ImagePicker().pickImage(
         source: src,
         maxWidth: 1280,
         imageQuality: 80,
       );
-    } on PlatformException catch (e) {
+      if (file == null) return; // cancelled
+      bytes = await file.readAsBytes(); // a cloud photo may fail to download
+    } catch (e) {
+      if (!mounted) return;
       setState(() {
         _phase = _Phase.failed;
-        _error = e.code == 'camera_access_denied'
-            ? 'Camera permission denied. Allow it in settings.'
-            : 'Could not open the camera.';
+        _error = switch (e) {
+          PlatformException(code: 'camera_access_denied') => t('scan_denied'),
+          PlatformException() => t('scan_no_camera'),
+          _ => t('scan_unreadable'),
+        };
       });
       return;
+    } finally {
+      _picking = false;
     }
-    if (file == null) return; // cancelled
-    final bytes = await file.readAsBytes();
+    if (!mounted) return;
     HapticFeedback.mediumImpact();
     setState(() {
       _photo = bytes;
@@ -112,7 +141,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 'type': 'image',
                 'source': {
                   'type': 'base64',
-                  'media_type': 'image/jpeg',
+                  'media_type': imageType(bytes),
                   'data': base64Encode(bytes),
                 },
               },
@@ -130,9 +159,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
       );
       final j = jsonDecode(r.text) as Map<String, dynamic>;
       if (j['is_product'] != true) {
-        throw const AiException(
-          "I couldn't spot a product. Get closer and try again.",
-        );
+        throw AiException(t('scan_no_product'));
       }
       if (!mounted) return;
       setState(() {
@@ -158,13 +185,13 @@ class _ScannerScreenState extends State<ScannerScreen> {
         _matches = found;
         _phase = _Phase.result;
       });
-      HapticFeedback.heavyImpact();
+      HapticFeedback.mediumImpact();
       appState.saveScan(_detected!, found.firstOrNull);
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _phase = _Phase.failed;
-        _error = e is AiException ? e.message : 'Could not read that photo.';
+        _error = e is AiException ? e.message : t('scan_unreadable');
       });
     }
   }
@@ -203,7 +230,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
                 transitionBuilder: (c, a) => FadeTransition(
                   opacity: a,
                   child: ScaleTransition(
-                    scale: Tween(begin: 0.96, end: 1.0).animate(a),
+                    scale: Tween<double>(begin: 0.96, end: 1).animate(a),
                     child: c,
                   ),
                 ),
@@ -226,11 +253,12 @@ class _ScannerScreenState extends State<ScannerScreen> {
       Expanded(
         child: FilledButton.icon(
           style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(56),
+            minimumSize: adaptiveMinSize(context, 56),
             backgroundColor: palette(context).chip,
             foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+            shape: adaptiveShape(
+              context,
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
           onPressed: () => _scan(ImageSource.camera),
@@ -242,13 +270,14 @@ class _ScannerScreenState extends State<ScannerScreen> {
       Expanded(
         child: OutlinedButton.icon(
           style: OutlinedButton.styleFrom(
-            minimumSize: const Size.fromHeight(56),
+            minimumSize: adaptiveMinSize(context, 56),
             foregroundColor: palette(context).text,
             side: BorderSide(
               color: palette(context).text.withValues(alpha: 0.16),
             ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+            shape: adaptiveShape(
+              context,
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
           onPressed: () => _scan(ImageSource.gallery),
@@ -476,8 +505,8 @@ class _BestCard extends StatelessWidget {
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: 0.28),
-                blurRadius: 20,
-                offset: const Offset(0, 10),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
               ),
             ],
           ),
@@ -546,7 +575,7 @@ class _BestCard extends StatelessWidget {
                           )
                         else
                           Text(
-                            p.price,
+                            priceText(p),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 24,
@@ -588,7 +617,13 @@ class _ViewfinderState extends State<_Viewfinder>
   late final _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 2200),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _c, reverse: true, rest: 0.5);
+  }
 
   @override
   void dispose() {
@@ -609,9 +644,7 @@ class _ViewfinderState extends State<_Viewfinder>
           height: s,
           child: Stack(
             children: [
-              Positioned.fill(
-                child: CustomPaint(painter: _Brackets(p.green)),
-              ),
+              Positioned.fill(child: CustomPaint(painter: _Brackets(p.green))),
               Center(
                 child: Icon(
                   Icons.mouse_outlined,
@@ -694,7 +727,13 @@ class _ScanningPhotoState extends State<_ScanningPhoto>
   late final _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1600),
-  )..repeat(reverse: true);
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _c, reverse: true, rest: 0.5);
+  }
 
   @override
   void dispose() {

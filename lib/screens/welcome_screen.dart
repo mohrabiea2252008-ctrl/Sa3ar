@@ -10,15 +10,21 @@ import 'package:flutter/services.dart';
 import '../core/app_state.dart';
 import '../core/cloud.dart';
 import '../core/config.dart';
+import '../core/last_sign_in.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
+import '../widgets/adaptive.dart';
 import '../widgets/aurora.dart';
 import '../widgets/lang_toggle.dart';
+import '../widgets/legal_sheet.dart';
 import '../widgets/phone3d.dart';
 import '../widgets/product_card.dart' show ProductImage;
 import '../widgets/theme_menu.dart';
+import '../widgets/topo_lines.dart';
 import 'login_screen.dart';
+import 'phone_login_screen.dart';
+import '../widgets/ambient.dart';
 
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
@@ -29,20 +35,41 @@ class WelcomeScreen extends StatefulWidget {
 
 class _WelcomeScreenState extends State<WelcomeScreen> {
   bool _googleBusy = false;
+  bool _phoneOn = false; // phone button only once Supabase can send SMS
+  SignInMethod? _last;
+
+  @override
+  void initState() {
+    super.initState();
+    lastSignIn().then((m) {
+      if (mounted && m != null) setState(() => _last = m);
+    });
+    phoneSignInOn().then((on) {
+      if (mounted && on) setState(() => _phoneOn = true);
+    });
+  }
 
   void _go() =>
       Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
 
   void _guest() {
-    HapticFeedback.selectionClick();
+    rememberSignIn(SignInMethod.guest);
     appState.signIn();
     _go();
   }
+
+  void _email() =>
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => const LoginScreen()));
+
+  void _phone() => Navigator.of(context)
+      .push(MaterialPageRoute<void>(builder: (_) => const PhoneLoginScreen()));
 
   Future<void> _google() async {
     setState(() => _googleBusy = true);
     try {
       if (await signInGoogle()) {
+        await rememberSignIn(SignInMethod.google);
         appState.signIn();
         if (mounted) _go();
       }
@@ -60,25 +87,110 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   Widget build(BuildContext context) {
     final p = palette(context);
     final size = MediaQuery.sizeOf(context);
-    final wide = size.width >= 760;
-    final phoneW = wide ? 155.0 : (size.width * 0.29).clamp(105.0, 128.0);
+    // Landscape puts the hero and the sign-in buttons side by side.
+    final wide = size.width >= 760 || isLandscape(context);
+    // A landscape phone is short: size the hero by height so it fits
+    // beside the buttons instead of being cut off.
+    final short = isShort(context);
+    final phoneW = short
+        ? (size.height * 0.26).clamp(80.0, 130.0)
+        : wide
+        ? 155.0
+        : (size.width * 0.29).clamp(105.0, 128.0);
 
     final hero = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Reactive(
-          (ctx) => Phone3D(width: phoneW, screen: const _MiniApp()),
-        ),
+        Reactive((ctx) => Phone3D(width: phoneW, screen: const _MiniApp())),
         SizedBox(width: wide ? 28 : 14),
         Expanded(
           child: Center(
             child: _LinuxPrismEmblem(
-              size: wide ? 210 : (size.width * 0.44).clamp(150.0, 195.0),
+              size: short
+                  ? (size.height * 0.36).clamp(100.0, 180.0)
+                  : wide
+                  ? 210
+                  : (size.width * 0.44).clamp(150.0, 195.0),
             ),
           ),
         ),
       ],
+    );
+
+    final Widget googleButton = LastUsedBadge(
+      show: _last == SignInMethod.google,
+      child: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          minimumSize: Size.fromHeight(short ? 46 : 54),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(short ? 23 : 18),
+          ),
+        ),
+        onPressed: _googleBusy ? null : _google,
+        icon: _googleBusy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Text(
+                'G',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+              ),
+        label: Text(
+          t(short ? 'short_google' : 'continue_google'),
+          style: const TextStyle(fontWeight: FontWeight.w800),
+        ),
+      ),
+    );
+    final Widget emailButton = LastUsedBadge(
+      show: _last == SignInMethod.email,
+      child: googleReady
+          ? OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: Size.fromHeight(short ? 46 : 54),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(short ? 23 : 18),
+                ),
+              ),
+              onPressed: _email,
+              icon: const Icon(Icons.mail_rounded),
+              label: Text(t(short ? 'short_email' : 'continue_email')),
+            )
+          : FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: Size.fromHeight(short ? 46 : 54),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(short ? 23 : 18),
+                ),
+              ),
+              onPressed: _email,
+              icon: const Icon(Icons.mail_rounded),
+              label: Text(
+                t(short ? 'short_email' : 'continue_email'),
+                style: const TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+    );
+    final Widget phoneButton = LastUsedBadge(
+      show: _last == SignInMethod.phone,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          minimumSize: Size.fromHeight(short ? 46 : 54),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(short ? 23 : 18),
+          ),
+        ),
+        onPressed: _phone,
+        icon: const Icon(Icons.phone_iphone_rounded),
+        label: Text(t(short ? 'short_phone' : 'continue_phone')),
+      ),
+    );
+    final Widget guestLink = LastUsedBadge(
+      show: _last == SignInMethod.guest,
+      inline: true,
+      child: TextButton(onPressed: _guest, child: Text(t('browse_guest'))),
     );
 
     final copy = Column(
@@ -87,17 +199,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           : CrossAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
-        ShaderMask(
-          shaderCallback: (r) =>
-              LinearGradient(colors: [p.text, p.green, p.lavender])
-                  .createShader(r),
-          child: const Text(
-            'Sa3ar  سعر',
-            style: TextStyle(
-              fontSize: 42,
-              fontWeight: FontWeight.w900,
-              color: Colors.white,
-              letterSpacing: -1,
+        WordmarkReveal(
+          child: ShaderMask(
+            shaderCallback: (r) =>
+                LinearGradient(colors: [p.text, p.green, p.lavender])
+                    .createShader(r),
+            child: Text(
+              'Sa3ar  سعر',
+              style: TextStyle(
+                fontSize: short ? 32 : 42,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+                letterSpacing: -1,
+              ),
             ),
           ),
         ),
@@ -107,7 +221,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
           textAlign: wide ? TextAlign.start : TextAlign.center,
           style: TextStyle(fontSize: 15, color: p.muted, height: 1.4),
         ),
-        const SizedBox(height: 14),
+        SizedBox(height: short ? 10 : 14),
         Wrap(
           alignment: wide ? WrapAlignment.start : WrapAlignment.center,
           spacing: 8,
@@ -118,144 +232,147 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
               (Icons.auto_awesome_rounded, 'feat_ai'),
               (Icons.my_location_rounded, 'feat_gps'),
             ])
-              _Feature(icon: icon, label: t(key)),
+              _Feature(icon: icon, label: t(key), compact: short),
           ],
         ),
-        const SizedBox(height: 20),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(
-            minimumSize: const Size.fromHeight(54),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-            ),
-          ),
-          onPressed: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute<void>(builder: (_) => const LoginScreen())),
-          icon: const Icon(Icons.mail_rounded),
-          label: Text(
-            t('continue_email'),
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-        ),
-        if (googleWebClientId.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(
-              minimumSize: const Size.fromHeight(54),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-              ),
-            ),
-            onPressed: _googleBusy ? null : _google,
-            icon: _googleBusy
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text(
-                    'G',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
-                  ),
-            label: Text(t('continue_google')),
-          ),
+        SizedBox(height: short ? 14 : 20),
+        // Google first when it is set up (one tap, no password), email second.
+        // Portrait: full-width buttons stacked. Landscape: two pills side by
+        // side, so the whole sign-in fits without scrolling.
+        if (short && googleReady)
+          Row(
+            children: [
+              Expanded(child: googleButton),
+              const SizedBox(width: 12),
+              Expanded(child: emailButton),
+              if (_phoneOn) ...[
+                const SizedBox(width: 12),
+                Expanded(child: phoneButton),
+              ],
+            ],
+          )
+        else ...[
+          if (googleReady) ...[
+            googleButton,
+            const SizedBox(height: 12),
+          ],
+          emailButton,
+          if (_phoneOn) ...[const SizedBox(height: 12), phoneButton],
         ],
-        const SizedBox(height: 6),
-        TextButton(onPressed: _guest, child: Text(t('browse_guest'))),
+        SizedBox(height: short ? 4 : 10),
+        if (short)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [guestLink, const LegalLinks()],
+          )
+        else ...[
+          guestLink,
+          const LegalLinks(),
+        ],
       ],
     );
     return Scaffold(
       body: AuroraBackground(
         horizon: 0.58,
-        child: SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: kMint.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: kMint.withValues(alpha: 0.3),
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const _LiveDot(),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Live prices',
-                                style: TextStyle(
-                                  color: mintText(context),
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12,
+        child: Stack(
+          children: [
+            const Positioned.fill(child: TopoLines()),
+            SafeArea(
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: kMint.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: kMint.withValues(alpha: 0.3),
                                 ),
                               ),
-                            ],
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const _LiveDot(),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    t('live_prices'),
+                                    style: TextStyle(
+                                      color: mintText(context),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                        const ThemeMenu(),
+                        const LangToggle(),
+                      ],
                     ),
-                    const ThemeMenu(),
-                    const LangToggle(),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ClipRect(
-                  child: LayoutBuilder(
-                    builder: (_, box) => SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 8,
-                      ),
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: box.maxHeight - 16,
-                        ),
-                        child: Center(
+                  ),
+                  Expanded(
+                    child: ClipRect(
+                      child: LayoutBuilder(
+                        builder: (_, box) => SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 8,
+                          ),
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxWidth: wide ? 920 : 480,
+                              minHeight: box.maxHeight - 16,
                             ),
-                            child: wide
-                                ? Row(
-                                    children: [
-                                      Expanded(flex: 6, child: hero),
-                                      const SizedBox(width: 32),
-                                      Expanded(flex: 5, child: copy),
-                                    ],
-                                  )
-                                : Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      hero,
-                                      const SizedBox(height: 10),
-                                      copy,
-                                    ],
-                                  ),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: wide ? 920 : 480,
+                                ),
+                                child: wide
+                                    ? Row(
+                                        // Short landscape: hero stays at the top
+                                        // while the buttons scroll beside it.
+                                        crossAxisAlignment: short
+                                            ? CrossAxisAlignment.start
+                                            : CrossAxisAlignment.center,
+                                        children: [
+                                          Expanded(flex: 6, child: hero),
+                                          const SizedBox(width: 32),
+                                          Expanded(flex: 5, child: copy),
+                                        ],
+                                      )
+                                    : Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          hero,
+                                          const SizedBox(height: 10),
+                                          copy,
+                                        ],
+                                      ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -281,7 +398,13 @@ class _LinuxPrismEmblemState extends State<_LinuxPrismEmblem>
   late final _cycle = AnimationController(
     vsync: this,
     duration: const Duration(seconds: 7),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _cycle);
+  }
 
   @override
   void dispose() {
@@ -318,7 +441,9 @@ class _LinuxPrismEmblemState extends State<_LinuxPrismEmblem>
       ),
     );
   }
-}class _ArchPrismPainter extends CustomPainter {
+}
+
+class _ArchPrismPainter extends CustomPainter {
   final double intro;
   final double phase;
   final Color primary;
@@ -439,11 +564,36 @@ class _LinuxPrismEmblemState extends State<_LinuxPrismEmblem>
 class _Feature extends StatelessWidget {
   final IconData icon;
   final String label;
-  const _Feature({required this.icon, required this.label});
+
+  /// Landscape: a round icon; the label moves to a tooltip and screen readers.
+  final bool compact;
+  const _Feature({
+    required this.icon,
+    required this.label,
+    this.compact = false,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = palette(context);
+    if (compact) {
+      return Tooltip(
+        message: label,
+        child: Semantics(
+          label: label,
+          child: Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: p.card.withValues(alpha: 0.6),
+              shape: BoxShape.circle,
+              border: Border.all(color: p.green.withValues(alpha: 0.3)),
+            ),
+            child: Icon(icon, size: 18, color: p.green),
+          ),
+        ),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
       decoration: BoxDecoration(
@@ -456,12 +606,16 @@ class _Feature extends StatelessWidget {
         children: [
           Icon(icon, size: 16, color: p.green),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              color: p.text,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: p.text,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -481,7 +635,13 @@ class _LiveDotState extends State<_LiveDot>
   late final _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1000),
-  )..repeat(reverse: true);
+  );
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _c, reverse: true, rest: 1);
+  }
+
   @override
   void dispose() {
     _c.dispose();
@@ -490,7 +650,7 @@ class _LiveDotState extends State<_LiveDot>
 
   @override
   Widget build(BuildContext context) => FadeTransition(
-    opacity: Tween(begin: 0.3, end: 1.0).animate(_c),
+    opacity: Tween<double>(begin: 0.3, end: 1).animate(_c),
     child: Container(
       width: 8,
       height: 8,
@@ -498,6 +658,7 @@ class _LiveDotState extends State<_LiveDot>
     ),
   );
 }
+
 class _MiniApp extends StatefulWidget {
   const _MiniApp();
   @override
@@ -560,7 +721,7 @@ class _MiniAppState extends State<_MiniApp> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("Today's prices", style: s(15, w: FontWeight.w600)),
+              Text(t('todays_prices'), style: s(15, w: FontWeight.w600)),
               SizedBox(height: 6 * u),
               Container(
                 padding: EdgeInsets.symmetric(
@@ -676,7 +837,7 @@ class _MiniAppState extends State<_MiniApp> {
                         color: Colors.white,
                       ),
                       SizedBox(width: 4 * u),
-                      Text('Ask Sa3ar AI', style: s(8, w: FontWeight.w800)),
+                      Text(t('ask_ai'), style: s(8, w: FontWeight.w800)),
                     ],
                   ),
                 ),
@@ -688,4 +849,3 @@ class _MiniAppState extends State<_MiniApp> {
     );
   }
 }
-

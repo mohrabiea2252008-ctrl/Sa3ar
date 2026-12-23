@@ -1,10 +1,8 @@
 // Chat with Sa3ar AI in a frosted sheet. Two chats live for the whole session:
 // the shopping agent and the PC-builder agent.
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/ai.dart';
 import '../core/ai_tools.dart';
@@ -13,16 +11,51 @@ import '../core/strings.dart';
 import '../core/theme.dart';
 import '../widgets/ai_orb.dart';
 import '../widgets/product_detail.dart' show openProduct;
+import '../widgets/ambient.dart';
 
 /// Root navigator, so AI tools can open screens from anywhere.
 final rootNav = GlobalKey<NavigatorState>();
 
-class AiChat {
+/// One conversation. The question in flight lives here, not in the sheet: the user
+/// may close the sheet while the AI answers and find the answer when it reopens.
+class AiChat extends ChangeNotifier {
   final AiAgent agent;
   final String titleKey, introKey;
   final List<String> suggestionKeys;
   final List<({bool user, String text, bool error})> lines = [];
+  bool busy = false;
+  String? tool; // what the AI is doing right now
   AiChat(this.agent, this.titleKey, this.introKey, this.suggestionKeys);
+
+  Future<void> send(String text) async {
+    text = text.trim();
+    if (text.isEmpty || busy) return;
+    lines.add((user: true, text: text, error: false));
+    busy = true;
+    tool = null;
+    notifyListeners();
+    try {
+      final reply = await agent.send(
+        text,
+        onTool: (name) {
+          tool = name;
+          notifyListeners();
+        },
+      );
+      lines.add((user: false, text: reply, error: false));
+    } catch (e) {
+      lines.add((user: false, text: '$e', error: true));
+    }
+    busy = false;
+    notifyListeners();
+  }
+
+  void clear() {
+    if (busy) return;
+    lines.clear();
+    agent.reset();
+    notifyListeners();
+  }
 }
 
 final shopChat = AiChat(
@@ -43,7 +76,6 @@ final builderChat = AiChat(
 );
 
 Future<void> showAssistant(BuildContext context, AiChat chat) {
-  HapticFeedback.mediumImpact();
   return showModalBottomSheet<void>(
     context: context,
     sheetAnimationStyle: kSheetMotion,
@@ -72,42 +104,36 @@ class _ChatSheet extends StatefulWidget {
 
 class _ChatSheetState extends State<_ChatSheet> {
   final _input = TextEditingController();
-  bool _busy = false;
-  String? _tool;
-
   AiChat get chat => widget.chat;
+  bool get _busy => chat.busy;
+  String? get _tool => chat.tool;
+  late int _shown = chat.lines.length;
+
+  @override
+  void initState() {
+    super.initState();
+    chat.addListener(_changed);
+    if (_shown > 0) _toBottom(); // reopened: show the latest answer
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    setState(() {});
+    if (chat.lines.length != _shown) _toBottom();
+    _shown = chat.lines.length;
+  }
 
   @override
   void dispose() {
+    chat.removeListener(_changed);
     _input.dispose();
     super.dispose();
   }
 
-  Future<void> _send(String text) async {
-    text = text.trim();
-    if (text.isEmpty || _busy) return;
-    HapticFeedback.lightImpact();
+  void _send(String text) {
+    if (text.trim().isEmpty || _busy) return;
     _input.clear();
-    setState(() {
-      chat.lines.add((user: true, text: text, error: false));
-      _busy = true;
-      _tool = null;
-    });
-    _toBottom();
-    try {
-      final reply = await chat.agent.send(
-        text,
-        onTool: (name) {
-          if (mounted) setState(() => _tool = name);
-        },
-      );
-      chat.lines.add((user: false, text: reply, error: false));
-    } catch (e) {
-      chat.lines.add((user: false, text: '$e', error: true));
-    }
-    if (!mounted) return;
-    setState(() => _busy = false);
-    _toBottom();
+    chat.send(text);
   }
 
   void _toBottom() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -124,29 +150,31 @@ class _ChatSheetState extends State<_ChatSheet> {
   Widget build(BuildContext context) {
     final p = palette(context);
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    // Sideways with the keyboard up there is only room for the talk and the input; the
+    // title row comes back when the keyboard closes.
+    final room = MediaQuery.sizeOf(context).height - bottom > 240;
     return ClipRRect(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      child: BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          decoration: BoxDecoration(
-            color: p.bg.withValues(alpha: isDark(context) ? 0.82 : 0.9),
-            border: Border(
-              top: BorderSide(color: p.green.withValues(alpha: 0.4)),
-            ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: p.bg,
+          border: Border(
+            top: BorderSide(color: p.green.withValues(alpha: 0.4)),
           ),
-          padding: EdgeInsets.only(bottom: bottom),
-          child: Column(
-            children: [
-              const SizedBox(height: 8),
-              Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: p.muted.withValues(alpha: 0.4),
-                  borderRadius: BorderRadius.circular(4),
-                ),
+        ),
+        padding: EdgeInsets.only(bottom: bottom),
+        child: Column(
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: p.muted.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(4),
               ),
+            ),
+            if (room)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
                 child: Row(
@@ -167,17 +195,14 @@ class _ChatSheetState extends State<_ChatSheet> {
                     if (identical(chat, builderChat))
                       IconButton(
                         tooltip: t('share_whatsapp'),
-                        onPressed: _busy ? null : () => shareCurrentBuild(context),
+                        onPressed: _busy
+                            ? null
+                            : () => shareCurrentBuild(context),
                         icon: Icon(Icons.share_outlined, color: p.muted),
                       ),
                     IconButton(
-                      tooltip: 'New chat',
-                      onPressed: _busy
-                          ? null
-                          : () => setState(() {
-                              chat.lines.clear();
-                              chat.agent.reset();
-                            }),
+                      tooltip: t('ai_new'),
+                      onPressed: _busy ? null : chat.clear,
                       icon: Icon(Icons.refresh_rounded, color: p.muted),
                     ),
                     IconButton(
@@ -189,85 +214,91 @@ class _ChatSheetState extends State<_ChatSheet> {
                   ],
                 ),
               ),
-              Expanded(
-                child: ListView(
-                  controller: widget.scroll,
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  children: [
-                    _Bubble(text: t(chat.introKey), user: false),
-                    if (chat.lines.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4, bottom: 8),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final k in chat.suggestionKeys)
-                              ActionChip(
-                                avatar: Icon(
-                                  Icons.bolt_rounded,
-                                  size: 16,
-                                  color: p.green,
-                                ),
-                                label: Text(t(k)),
-                                onPressed: () => _send(t(k)),
+            Expanded(
+              child: ListView(
+                controller: widget.scroll,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                children: [
+                  _Bubble(text: t(chat.introKey), user: false),
+                  if (chat.lines.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4, bottom: 8),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final k in chat.suggestionKeys)
+                            ActionChip(
+                              avatar: Icon(
+                                Icons.bolt_rounded,
+                                size: 16,
+                                color: p.green,
                               ),
-                          ],
+                              label: Text(t(k)),
+                              onPressed: () => _send(t(k)),
+                            ),
+                        ],
+                      ),
+                    ),
+                  for (final (i, l) in chat.lines.indexed)
+                    _Bubble(
+                      key: ValueKey(i),
+                      text: l.text,
+                      user: l.user,
+                      error: l.error,
+                    ),
+                  if (_busy)
+                    _Typing(
+                      label: t(
+                        _tool == null ? 'ai_thinking' : 'ai_tool_$_tool',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            SafeArea(
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Container(
+                padding: const EdgeInsetsDirectional.only(start: 16, end: 6),
+                decoration: BoxDecoration(
+                  color: p.card,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: p.green.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _input,
+                        enabled: !_busy,
+                        minLines: 1,
+                        maxLines: 4,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: _send,
+                        decoration: InputDecoration(
+                          border: InputBorder.none,
+                          hintText: t('ai_hint'),
                         ),
                       ),
-                    for (final (i, l) in chat.lines.indexed)
-                      _Bubble(
-                        key: ValueKey(i),
-                        text: l.text,
-                        user: l.user,
-                        error: l.error,
+                    ),
+                    IconButton.filled(
+                      tooltip: t('ai_send'),
+                      // Said here: sideways, the theme's pale icon buttons won.
+                      style: IconButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        foregroundColor: Theme.of(context)
+                            .colorScheme
+                            .onPrimary,
                       ),
-                    if (_busy)
-                      _Typing(
-                        label: t(
-                          _tool == null ? 'ai_thinking' : 'ai_tool_$_tool',
-                        ),
-                      ),
+                      onPressed: _busy ? null : () => _send(_input.text),
+                      icon: const Icon(Icons.arrow_upward_rounded),
+                    ),
                   ],
                 ),
               ),
-              SafeArea(
-                top: false,
-                minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Container(
-                  padding: const EdgeInsetsDirectional.only(start: 16, end: 6),
-                  decoration: BoxDecoration(
-                    color: p.card,
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: p.green.withValues(alpha: 0.3)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _input,
-                          enabled: !_busy,
-                          minLines: 1,
-                          maxLines: 4,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: _send,
-                          decoration: InputDecoration(
-                            border: InputBorder.none,
-                            hintText: t('ai_hint'),
-                          ),
-                        ),
-                      ),
-                      IconButton.filled(
-                        tooltip: 'Send',
-                        onPressed: _busy ? null : () => _send(_input.text),
-                        icon: const Icon(Icons.arrow_upward_rounded),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -297,7 +328,9 @@ class _Bubble extends StatelessWidget {
           offset: Offset(0, 16 * (1 - v)),
           child: Transform.scale(
             scale: 0.92 + 0.08 * v,
-            alignment: user ? Alignment.bottomRight : Alignment.bottomLeft,
+            alignment: user
+                ? AlignmentDirectional.bottomEnd
+                : AlignmentDirectional.bottomStart,
             child: child,
           ),
         ),
@@ -313,19 +346,17 @@ class _Bubble extends StatelessWidget {
           ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            gradient: user
-                ? LinearGradient(colors: [p.chip, p.deep])
-                : null,
+            gradient: user ? LinearGradient(colors: [p.chip, p.deep]) : null,
             color: user
                 ? null
                 : error
                 ? p.red.withValues(alpha: 0.14)
                 : p.card.withValues(alpha: 0.85),
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(20),
-              topRight: const Radius.circular(20),
-              bottomLeft: Radius.circular(user ? 20 : 6),
-              bottomRight: Radius.circular(user ? 6 : 20),
+            borderRadius: BorderRadiusDirectional.only(
+              topStart: const Radius.circular(20),
+              topEnd: const Radius.circular(20),
+              bottomStart: Radius.circular(user ? 20 : 6),
+              bottomEnd: Radius.circular(user ? 6 : 20),
             ),
             border: user
                 ? null
@@ -339,13 +370,22 @@ class _Bubble extends StatelessWidget {
                 height: 1.35,
               ),
             ),
+            // By the text, not the app language: an Arabic answer in an English app
+            // would otherwise put its punctuation and prices on the wrong side.
+            textDirection: _startsArabic.hasMatch(text)
+                ? TextDirection.rtl
+                : TextDirection.ltr,
           ),
         ),
       ),
     );
   }
 
-  /// **bold** only; Claude's lists already read fine as plain lines.
+  static final _startsArabic = RegExp(
+    r'^[^A-Za-z\u0600-\u06FF]*[\u0600-\u06FF]',
+  );
+
+  /// **bold** only; the AI's lists already read fine as plain lines.
   static TextSpan _md(String s, TextStyle base) {
     final parts = s
         .replaceAll(RegExp(r'^#+\s*', multiLine: true), '')
@@ -377,7 +417,13 @@ class _TypingState extends State<_Typing> with SingleTickerProviderStateMixin {
   late final _c = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 900),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _c);
+  }
 
   @override
   void dispose() {
