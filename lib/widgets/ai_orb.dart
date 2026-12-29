@@ -1,8 +1,11 @@
+// Part: #ahmed-only
+// The round AI button. A ring turns around it while the AI is thinking.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
+import 'ambient.dart';
 
 /// Sa3ar AI's button: a solid accent disc with a chat glyph. While [busy] a thin
 /// ring turns around it, so motion only ever means "thinking".
@@ -22,16 +25,15 @@ class _AiOrbState extends State<AiOrb> with SingleTickerProviderStateMixin {
   );
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.busy) _c.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _c, on: widget.busy);
   }
 
   @override
   void didUpdateWidget(AiOrb old) {
     super.didUpdateWidget(old);
-    if (widget.busy && !_c.isAnimating) _c.repeat();
-    if (!widget.busy) _c.stop();
+    loopWhile(context, _c, on: widget.busy);
   }
 
   @override
@@ -62,8 +64,8 @@ class _AiOrbState extends State<AiOrb> with SingleTickerProviderStateMixin {
               boxShadow: [
                 BoxShadow(
                   color: Colors.black.withValues(alpha: 0.25),
-                  blurRadius: s * 0.25,
-                  offset: Offset(0, s * 0.08),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
                 ),
               ],
             ),

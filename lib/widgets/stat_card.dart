@@ -1,7 +1,10 @@
+// Part: #ahmed-only
+// A small box with one number and its label.
 import 'package:flutter/material.dart';
 
 import '../core/theme.dart';
 
+/// A small box with one number.
 class StatCard extends StatelessWidget {
   final IconData? icon;
   final String value;

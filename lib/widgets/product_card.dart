@@ -1,15 +1,23 @@
+// Part: #ahmed-only
+// One product in a list: photo, name, price and discount.
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:intl/intl.dart' show NumberFormat;
+
+import '../core/app_state.dart';
 import '../core/locale_notifier.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
-
-import 'package:cached_network_image/cached_network_image.dart';
-
 import 'bouncy_tap.dart';
+import 'price_truth.dart';
+import 'product_actions.dart';
 import 'product_detail.dart';
 
+/// The icon of a category.
 IconData categoryIcon(ProductCategory c) => switch (c) {
   ProductCategory.laptop => Icons.laptop_mac,
   ProductCategory.prebuilt => Icons.desktop_windows,
@@ -18,6 +26,7 @@ IconData categoryIcon(ProductCategory c) => switch (c) {
   ProductCategory.ram => Icons.sd_storage,
   ProductCategory.monitor => Icons.monitor,
   ProductCategory.tv => Icons.tv,
+  ProductCategory.phone => Icons.smartphone_rounded,
   ProductCategory.digital => Icons.card_giftcard,
   ProductCategory.motherboard => Icons.dashboard_outlined,
   ProductCategory.psu => Icons.power_outlined,
@@ -28,6 +37,7 @@ IconData categoryIcon(ProductCategory c) => switch (c) {
 };
 
 // Some stores refuse image requests that do not look like a browser on their own site.
+/// The browser name sent when asking for a photo.
 const _ua =
     'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
@@ -40,6 +50,9 @@ class ProductImage extends StatelessWidget {
   final String referer;
   final String? heroTag;
 
+  /// The one big photo of a product page.
+  final bool large;
+
   const ProductImage({
     super.key,
     required this.url,
@@ -47,6 +60,7 @@ class ProductImage extends StatelessWidget {
     this.category = ProductCategory.all,
     this.referer = '',
     this.heroTag,
+    this.large = false,
   });
 
   /// The image for [p], with its category and store filled in.
@@ -74,7 +88,10 @@ class ProductImage extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [p.sage.withValues(alpha: isDark(context) ? 0.9 : 1), p.card],
+              colors: [
+                p.sage.withValues(alpha: isDark(context) ? 0.9 : 1),
+                p.card,
+              ],
             ),
           ),
           child: Center(
@@ -95,23 +112,20 @@ class ProductImage extends StatelessWidget {
         color: url.isEmpty ? p.bg : Colors.white,
         child: url.isEmpty
             ? icon()
-            : LayoutBuilder(
-                builder: (ctx, c) => CachedNetworkImage(
-                  imageUrl: url,
-                  httpHeaders: {
-                    'User-Agent': _ua,
-                    if (referer.isNotEmpty) 'Referer': referer,
-                  },
-                  fit: BoxFit.contain,
-                  // Decode at display size: a 2000px store photo in a 72px tile wastes memory and frames.
-                  memCacheWidth: c.maxWidth.isFinite
-                      ? (c.maxWidth * MediaQuery.devicePixelRatioOf(ctx))
-                            .round()
-                      : null,
-                  fadeInDuration: const Duration(milliseconds: 150),
-                  placeholder: (_, __) => icon(0.3),
-                  errorWidget: (_, __, ___) => icon(),
-                ),
+            : CachedNetworkImage(
+                imageUrl: url,
+                httpHeaders: {
+                  'User-Agent': _ua,
+                  if (referer.isNotEmpty) 'Referer': referer,
+                },
+                fit: BoxFit.contain,
+                // Decode small: a 2000px store photo in a 72px tile wastes memory and
+                // frames. Only the big photo of a product page needs more.
+                memCacheWidth: large ? 600 : 250,
+                fadeInDuration: Duration.zero,
+                fadeOutDuration: Duration.zero,
+                placeholder: (_, __) => icon(0.3),
+                errorWidget: (_, __, ___) => icon(),
               ),
       ),
     );
@@ -174,12 +188,16 @@ class VerdictChip extends StatelessWidget {
         children: [
           Icon(icon, size: 14, color: Colors.white),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],
@@ -208,7 +226,11 @@ class DiscountBadge extends StatelessWidget {
   static String label(Vibe v, int percent, bool drop) => switch (v) {
     Vibe.formal => drop ? '↓$percent%' : '−$percent%',
     Vibe.playful =>
-      '${t(percent >= 50 ? 'fun_steal' : percent >= 25 ? 'fun_saved' : 'fun_nice')} −$percent%',
+      '${t(percent >= 50
+          ? 'fun_steal'
+          : percent >= 25
+          ? 'fun_saved'
+          : 'fun_nice')} −$percent%',
     Vibe.gaming => drop ? '▼ Δ$percent%' : '▼ $percent%',
   };
 
@@ -245,6 +267,83 @@ class DiscountBadge extends StatelessWidget {
   }
 }
 
+/// Final price with the old one struck through, at the end of a product row [row] wide.
+/// Never wider than a third of it: a long price or big system text shrinks to fit.
+class PriceColumn extends StatelessWidget {
+  final Product p;
+  final double row;
+  final Widget? badge;
+  final Color? color;
+  const PriceColumn(
+    this.p, {
+    super.key,
+    required this.row,
+    this.badge,
+    this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = palette(context);
+    const fig = [FontFeature.tabularFigures()];
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: math.min(160, row / 3)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (badge != null) ...[
+            FittedBox(fit: BoxFit.scaleDown, child: badge),
+            const SizedBox(height: 8),
+          ],
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              priceText(p),
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: p.forSale ? color ?? pal.text : pal.muted,
+                fontFeatures: fig,
+              ),
+            ),
+          ),
+          if (p.oldPrice != null)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                p.oldPrice!,
+                style: TextStyle(
+                  color: pal.muted,
+                  fontSize: 12,
+                  decoration: TextDecoration.lineThrough,
+                  fontFeatures: fig,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Updated 40m ago", only when the price on screen is old enough to matter: more than
+/// half an hour, or any age while the stores cannot be reached.
+String? staleText(Product p) {
+  final at = p.readAt;
+  if (at == null) return null;
+  final old = DateTime.now().difference(at) > const Duration(minutes: 30);
+  return old || appState.allFailed ? agoText(at) : null;
+}
+
+/// A product row with its [BestPriceBadge] on a line of its own, where it always fits.
+Widget withBestPrice(Product p, Widget row) => p.saves == null
+    ? row
+    : Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [row, BestPriceBadge.under(p)],
+      );
+
 /// Vertical list tile used on the Deals screen.
 class ProductTile extends StatelessWidget {
   final Product p;
@@ -258,67 +357,62 @@ class ProductTile extends StatelessWidget {
       child: BouncyTap(
         scale: 0.98,
         onTap: () => openProduct(context, p, heroTag: 'tile-${p.id}'),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: cardDecoration(context, r: 16),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 72,
-                height: 72,
-                child: ProductImage.of(p, radius: 8, heroTag: 'tile-${p.id}'),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        onLongPress: () => showProductActions(context, p),
+        child: RepaintBoundary(
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: cardDecoration(context, r: 16),
+            child: LayoutBuilder(
+              builder: (_, box) => withBestPrice(
+                p,
+                Row(
                   children: [
-                    Text(
-                      p.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w500,
-                        fontSize: 15,
-                        height: 1.3,
-                        color: pal.text,
+                    SizedBox(
+                      width: 72,
+                      height: 72,
+                      child: ProductImage.of(
+                        p,
+                        radius: 8,
+                        heroTag: 'tile-${p.id}',
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      p.store,
-                      style: TextStyle(color: pal.muted, fontSize: 13),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            p.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w500,
+                              fontSize: 15,
+                              height: 1.3,
+                              color: pal.text,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            [p.store, ?staleText(p)].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: pal.muted, fontSize: 13),
+                          ),
+                          DealTrust(p),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PriceColumn(
+                      p,
+                      row: box.maxWidth,
+                      badge: DiscountBadge.of(p),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (DiscountBadge.of(p) case final b?) b,
-                  const SizedBox(height: 8),
-                  Text(
-                    p.price,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                      color: pal.text,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  if (p.oldPrice != null)
-                    Text(
-                      p.oldPrice!,
-                      style: TextStyle(
-                        color: pal.muted,
-                        fontSize: 12,
-                        decoration: TextDecoration.lineThrough,
-                      ),
-                    ),
-                ],
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -331,6 +425,11 @@ class HotDealCard extends StatelessWidget {
   final Product p;
   const HotDealCard({super.key, required this.p});
 
+  /// Height of the row of cards: photo and paddings, plus three lines that grow with the
+  /// phone's text size.
+  static double rowHeight(BuildContext context) =>
+      160 + MediaQuery.textScalerOf(context).scale(66);
+
   @override
   Widget build(BuildContext context) {
     final pal = palette(context);
@@ -339,52 +438,57 @@ class HotDealCard extends StatelessWidget {
       child: BouncyTap(
         scale: 0.98,
         onTap: () => openProduct(context, p, heroTag: 'hot-${p.id}'),
-        child: Container(
-          width: 168,
-          padding: const EdgeInsets.all(12),
-          decoration: cardDecoration(context, r: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                children: [
-                  SizedBox(
-                    height: 110,
-                    width: double.infinity,
-                    child: ProductImage.of(
-                      p,
-                      radius: 8,
-                      heroTag: 'hot-${p.id}',
+        onLongPress: () => showProductActions(context, p),
+        child: RepaintBoundary(
+          child: Container(
+            width: 168,
+            padding: const EdgeInsets.all(12),
+            decoration: cardDecoration(context, r: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  children: [
+                    SizedBox(
+                      height: 110,
+                      width: double.infinity,
+                      child: ProductImage.of(
+                        p,
+                        radius: 8,
+                        heroTag: 'hot-${p.id}',
+                      ),
                     ),
+                    if (DiscountBadge.of(p) case final b?)
+                      PositionedDirectional(top: 4, end: 4, child: b),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  p.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w500,
+                    fontSize: 14,
+                    height: 1.3,
+                    color: pal.text,
                   ),
-                  if (DiscountBadge.of(p) case final b?)
-                    PositionedDirectional(top: 4, end: 4, child: b),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Text(
-                p.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: FontWeight.w500,
-                  fontSize: 14,
-                  height: 1.3,
-                  color: pal.text,
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                p.price,
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 15,
-                  color: pal.text,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                const SizedBox(height: 8),
+                Text(
+                  priceText(p),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 15,
+                    color: pal.text,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -392,72 +496,96 @@ class HotDealCard extends StatelessWidget {
   }
 }
 
-/// Placeholder row with a moving shine, shown while the first live prices arrive.
-class SkeletonTile extends StatefulWidget {
-  const SkeletonTile({super.key});
+/// "Best Price — Save 1,200 EGP": the cheapest in-stock store against the dearest
+/// comparable one, on final prices. Nothing for a product only one store sells.
+class BestPriceBadge extends StatelessWidget {
+  final double saves;
+  const BestPriceBadge(this.saves, {super.key});
+
+  /// White on this green is 5:1 on light and dark surfaces.
+  static const green = Color(0xFF15803D);
+
+  static final _fmt = NumberFormat.decimalPattern('en');
+
+  /// Badge for [p] under its row, or nothing.
+  static Widget under(Product p) => p.saves == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: BestPriceBadge(p.saves!),
+          ),
+        );
 
   @override
-  State<SkeletonTile> createState() => _SkeletonTileState();
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(
+      color: green,
+      borderRadius: BorderRadius.circular(vibe(context).radius(8)),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.verified_rounded, size: 14, color: Colors.white),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            t('best_price_save', {'n': _fmt.format(saves)}),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              height: 1.2,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
-class _SkeletonTileState extends State<SkeletonTile>
-    with SingleTickerProviderStateMixin {
-  late final _c = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1200),
-  )..repeat();
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
+/// Placeholder row, shown while live prices are on their way: the photo, two title lines
+/// and the price as still blocks. Nothing moves, so waiting costs no frames.
+class SkeletonTile extends StatelessWidget {
+  const SkeletonTile({super.key});
 
   @override
   Widget build(BuildContext context) {
     final p = palette(context);
-    Widget bar(double w, double h) => Container(
-      width: w,
-      height: h,
-      decoration: BoxDecoration(
-        color: p.bg,
-        borderRadius: BorderRadius.circular(8),
-      ),
+    final fill = BoxDecoration(
+      color: Color.lerp(p.card, p.text, 0.09),
+      borderRadius: const BorderRadius.all(Radius.circular(8)),
     );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: AnimatedBuilder(
-        animation: _c,
-        builder: (_, child) => ShaderMask(
-          blendMode: BlendMode.srcATop,
-          shaderCallback: (r) => LinearGradient(
-            begin: Alignment(-1 + 3 * _c.value - 1, 0),
-            end: Alignment(3 * _c.value - 1, 0),
-            colors: [p.bg, p.card, p.bg],
-          ).createShader(r),
-          child: child,
-        ),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: cardDecoration(context, r: 16),
-          child: Row(
-            children: [
-              bar(72, 72),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    bar(double.infinity, 14),
-                    const SizedBox(height: 8),
-                    bar(120, 12),
-                  ],
-                ),
+    Widget bar(double share, double h) => FractionallySizedBox(
+      widthFactor: share,
+      child: Container(height: h, decoration: fill),
+    );
+    return Semantics(
+      label: t('loading_prices'),
+      child: Container(
+        height: 96,
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: cardDecoration(context, r: 16),
+        child: Row(
+          spacing: 12,
+          children: [
+            Container(width: 72, decoration: fill),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 8,
+                children: [bar(1, 14), bar(0.7, 14), bar(0.4, 10)],
               ),
-              const SizedBox(width: 12),
-              bar(64, 16),
-            ],
-          ),
+            ),
+            Container(width: 56, height: 16, decoration: fill),
+          ],
         ),
       ),
     );

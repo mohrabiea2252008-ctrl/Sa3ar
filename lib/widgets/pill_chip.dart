@@ -1,5 +1,6 @@
+// Part: #ahmed-only
+// Round chips for payment methods and categories.
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/app_state.dart';
 import '../core/locale_notifier.dart';
@@ -8,6 +9,7 @@ import '../core/theme.dart';
 import '../data/models.dart';
 import 'bouncy_tap.dart';
 
+/// A round chip that can be selected.
 class PillChip extends StatelessWidget {
   final String label;
   final bool selected;
@@ -82,6 +84,7 @@ class PillChip extends StatelessWidget {
   }
 }
 
+/// The order of the payment chips.
 const _payOrder = [
   PayMethod.vodafoneCash,
   PayMethod.instaPay,
@@ -90,6 +93,7 @@ const _payOrder = [
   PayMethod.installments,
 ];
 
+/// Name of a payment method in the app's language.
 String payLabel(PayMethod m) => switch (m) {
   PayMethod.vodafoneCash => t('pay_vodafone'),
   PayMethod.instaPay => t('pay_instapay'),
@@ -115,10 +119,7 @@ class PayWithRow extends StatelessWidget {
             PillChip(
               label: payLabel(m),
               selected: appState.payMethod == m,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                appState.togglePay(m);
-              },
+              onTap: () => appState.togglePay(m),
             ),
         ],
       ),

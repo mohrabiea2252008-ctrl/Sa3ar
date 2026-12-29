@@ -1,8 +1,12 @@
+// Part: #ahmed-only
+// The EN / ع switch at the top of the pages.
 import 'package:flutter/material.dart';
 
 import '../core/locale_notifier.dart';
 import '../core/theme.dart';
+import 'bouncy_tap.dart';
 
+/// The EN / ع switch.
 class LangToggle extends StatelessWidget {
   const LangToggle({super.key});
 
@@ -15,20 +19,26 @@ class LangToggle extends StatelessWidget {
         final ar = loc.languageCode == 'ar';
 
         Widget option(String text, bool selected, String code) {
-          return GestureDetector(
-            onTap: () => appLocale.value = Locale(code),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 200),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-              decoration: BoxDecoration(
-                color: selected ? p.chip : Colors.transparent,
-                borderRadius: BorderRadius.circular(30),
-              ),
-              child: Text(
-                text,
-                style: TextStyle(
-                  color: selected ? p.chipText : p.text,
-                  fontWeight: FontWeight.w600,
+          return Semantics(
+            selected: selected,
+            child: BouncyTap(
+              onTap: () => appLocale.value = Locale(code),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: selected ? p.chip : Colors.transparent,
+                  borderRadius: BorderRadius.circular(30),
+                ),
+                child: Text(
+                  text,
+                  style: TextStyle(
+                    color: selected ? p.chipText : p.text,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),

@@ -1,13 +1,16 @@
+// Part: #ahmed-only
 // "Delivery to you" pill: tap to locate with GPS. Shows each step live (permission,
 // GPS fix, governorate) with a radar ping, then the region delivery is priced for.
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/app_state.dart';
 import '../core/location.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
+import 'ambient.dart';
+import 'bouncy_tap.dart';
 
+/// The "Delivery to you" card with its GPS button.
 class DeliveryLocator extends StatelessWidget {
   /// Optional shipping line, e.g. "Shipping EGP 85" for the product on screen.
   final String? shipping;
@@ -41,17 +44,11 @@ class DeliveryLocator extends StatelessWidget {
           LocateStep.failed => (Icons.location_off_rounded, s.error ?? ''),
           LocateStep.idle => (Icons.my_location_rounded, t('loc_use')),
         };
-        return Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(18),
-            onTap: s.busy
-                ? null
-                : () {
-                    HapticFeedback.selectionClick();
-                    locationState.locate();
-                  },
-            child: Ink(
+        return Semantics(
+          liveRegion: true,
+          child: BouncyTap(
+            onTap: s.busy ? null : locationState.locate,
+            child: Container(
               padding: const EdgeInsets.fromLTRB(10, 8, 14, 8),
               decoration: BoxDecoration(
                 color: p.card.withValues(alpha: isDark(ctx) ? 0.6 : 0.9),
@@ -123,6 +120,7 @@ class DeliveryLocator extends StatelessWidget {
   }
 }
 
+/// The round icon that pulses while it is looking.
 class _Radar extends StatefulWidget {
   final bool active, done;
   final IconData icon;
@@ -141,13 +139,13 @@ class _RadarState extends State<_Radar> with SingleTickerProviderStateMixin {
   @override
   void didUpdateWidget(_Radar old) {
     super.didUpdateWidget(old);
-    widget.active ? _c.repeat() : _c.stop();
+    loopWhile(context, _c, on: widget.active, rest: 0.5);
   }
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.active) _c.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _c, on: widget.active, rest: 0.5);
   }
 
   @override

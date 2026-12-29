@@ -1,3 +1,5 @@
+// Part: #ahmed-only
+// The menu for light, dark or same as the phone, and for the style.
 import 'package:flutter/material.dart';
 
 import '../core/locale_notifier.dart';
@@ -5,15 +7,19 @@ import '../core/strings.dart';
 import '../core/theme.dart';
 import 'accent_picker.dart';
 
+/// The light, dark and style menu.
+/// Find: #dark-mode #ahmed-only
 class ThemeMenu extends StatelessWidget {
   const ThemeMenu({super.key});
 
+  /// Icon of a theme choice.
   static IconData _icon(ThemeMode m) => switch (m) {
     ThemeMode.light => Icons.light_mode_outlined,
     ThemeMode.dark => Icons.dark_mode_outlined,
     ThemeMode.system => Icons.brightness_auto_outlined,
   };
 
+  /// Name of a theme choice.
   static String _label(ThemeMode m) => switch (m) {
     ThemeMode.light => t('theme_light'),
     ThemeMode.dark => t('theme_dark'),

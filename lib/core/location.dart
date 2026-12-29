@@ -1,3 +1,4 @@
+// Part: #ahmed-only
 // GPS -> governorate, so delivery costs are priced for where the user is.
 // Uses the platform location service (Google Play services' fused provider on
 // Android) and its reverse geocoder.
@@ -9,9 +10,12 @@ import 'package:geolocator/geolocator.dart';
 
 import '../engine/builder.dart' show Governorate;
 import 'app_state.dart';
+import 'strings.dart';
 
+/// The steps the "Delivery to you" button goes through.
 enum LocateStep { idle, permission, gps, address, done, failed }
 
+/// Finds the user's area by GPS and sets the delivery region from it.
 class LocationState extends ChangeNotifier {
   LocateStep step = LocateStep.idle;
   String? place; // "Nasr City, Cairo"
@@ -19,23 +23,27 @@ class LocationState extends ChangeNotifier {
   double? lat, lng;
   bool outsideEgypt = false;
 
+  /// True while it is still looking.
   bool get busy =>
       step == LocateStep.permission ||
       step == LocateStep.gps ||
       step == LocateStep.address;
 
+  /// Moves to the next step and redraws.
   void _set(LocateStep s) {
     step = s;
     notifyListeners();
   }
 
+  /// Asks for permission, reads the GPS, then names the area.
+  /// Find: #gps #ahmed-only
   Future<void> locate() async {
     if (busy) return;
     error = null;
     try {
       _set(LocateStep.permission);
       if (!await Geolocator.isLocationServiceEnabled()) {
-        throw 'Location is turned off. Turn it on in settings.';
+        throw t('loc_off');
       }
       var perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied) {
@@ -43,7 +51,7 @@ class LocationState extends ChangeNotifier {
       }
       if (perm == LocationPermission.denied ||
           perm == LocationPermission.deniedForever) {
-        throw 'Location permission denied. Pick your region manually.';
+        throw t('loc_denied');
       }
       _set(LocateStep.gps);
       Position pos;
@@ -58,7 +66,7 @@ class LocationState extends ChangeNotifier {
         // Indoors / no fix yet: the last known position is good enough for a region.
         pos =
             await Geolocator.getLastKnownPosition() ??
-            (throw 'No GPS signal yet. Try again near a window, or pick your region.');
+            (throw t('loc_no_signal'));
       }
       lat = pos.latitude;
       lng = pos.longitude;
@@ -95,7 +103,7 @@ class LocationState extends ChangeNotifier {
       appState.setGovernorate(gov);
       _set(LocateStep.done);
     } catch (e) {
-      error = e is String ? e : 'Could not get your location.';
+      error = e is String ? e : t('loc_failed');
       _set(LocateStep.failed);
     }
   }
@@ -103,34 +111,60 @@ class LocationState extends ChangeNotifier {
 
 final locationState = LocationState();
 
+/// A rough box around Egypt.
 bool _inEgypt(double lat, double lng) =>
     lat > 21.7 && lat < 31.8 && lng > 24.7 && lng < 36.9;
 
 /// Governorate name (English or Arabic, as the geocoder returns it) -> delivery region.
+/// Find: #gps #ahmed-only
 @visibleForTesting
 Governorate? governorateFor(String? area) {
   if (area == null || area.isEmpty) return null;
   final a = area.toLowerCase();
+  // True when the address contains any of these names.
   bool any(List<String> keys) => keys.any(a.contains);
-  if (any(['cairo', 'giza', 'qalyubia', 'القاهرة', 'الجيزة', 'القليوبية'])) {
+  if (any([
+    'cairo',
+    'giza',
+    'gizeh',
+    'jizah',
+    'qahira',
+    'qalyub',
+    'qaliub',
+    'القاهرة',
+    'الجيزة',
+    'القليوبية',
+  ])) {
     return Governorate.cairoGiza;
   }
-  if (any(['alexandria', 'الإسكندرية', 'الاسكندرية'])) {
+  if (any(['alexandria', 'iskandar', 'الإسكندرية', 'الاسكندرية'])) {
     return Governorate.alexandria;
   }
   if (any([
-    'dakahlia',
-    'gharbia',
+    'dakahl',
+    'daqahl',
+    'gharb',
     'monufia',
+    'monofia',
     'menofia',
+    'menoufia',
+    'minufiya',
     'sharqia',
+    'sharqiyah',
     'sharkia',
+    'behera',
+    'buhayrah',
+    'damiette',
     'kafr',
     'damietta',
     'beheira',
+    'dumyat',
     'port said',
+    'bur sa',
     'ismailia',
+    'ismailiy',
     'suez',
+    'suways',
     'الدقهلية',
     'الغربية',
     'المنوفية',
@@ -140,15 +174,28 @@ Governorate? governorateFor(String? area) {
     'البحيرة',
     'بورسعيد',
     'الإسماعيلية',
+    'الاسماعيلية',
     'السويس',
   ])) {
     return Governorate.delta;
   }
-  return Governorate
-      .upperEgypt; // Fayoum and south, Red Sea, Sinai, Matrouh, New Valley
+  // Fayoum and south, Red Sea, Sinai, Matrouh, New Valley.
+  if (any([
+    'fayoum', 'fayum', 'faiyum', 'beni suef', 'bani suwayf', 'bani suef', //
+    'minya', 'menia', 'asyut', 'assiut', 'asyout', 'sohag', 'suhaj', //
+    'qena', 'qina', 'luxor', 'uqsur', 'aswan', 'red sea', 'bahr al ahmar', //
+    'sinai', 'sina', 'matro', 'matruh', 'new valley', 'wadi al jadid', //
+    'الفيوم', 'بني سويف', 'المنيا', 'أسيوط', 'اسيوط', 'سوهاج', 'قنا', //
+    'الأقصر', 'الاقصر', 'أسوان', 'اسوان', 'البحر الأحمر', 'البحر الاحمر', //
+    'سيناء', 'مطروح', 'الوادي الجديد',
+  ])) {
+    return Governorate.upperEgypt;
+  }
+  return null; // a spelling we do not know: the coordinates decide
 }
 
 /// Rough region from coordinates when the geocoder has no answer.
+/// Find: #gps #ahmed-only
 @visibleForTesting
 Governorate governorateAt(double lat, double lng) {
   if ((lat - 31.2).abs() < 0.35 && (lng - 29.9).abs() < 0.5) {

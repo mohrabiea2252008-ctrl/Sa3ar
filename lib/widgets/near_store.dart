@@ -1,20 +1,27 @@
+// Part: #ahmed-only
 // "Closest store near you": GPS (or a picked area) -> the nearest tech-retail
 // area, its distance and drive time, and one-tap Maps searches for each chain's
 // real branches there.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import 'adaptive.dart';
+
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/locale_notifier.dart';
 import '../core/location.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
+import 'bouncy_tap.dart';
 
 /// A tech-retail area. Coordinates are the area's well-known centre (a mall or
 /// main street), not a single shop: Maps resolves the exact branch.
 typedef TechArea = ({String name, String city, double lat, double lng});
 
+/// Computer shopping areas and where they are.
 const techAreas = <TechArea>[
   (name: 'Bostan Mall, Downtown', city: 'Cairo', lat: 30.0473, lng: 31.2405),
   (name: 'Nasr City', city: 'Cairo', lat: 30.0596, lng: 31.3366),
@@ -25,6 +32,7 @@ const techAreas = <TechArea>[
   (name: 'Smouha', city: 'Alexandria', lat: 31.2156, lng: 29.9426),
 ];
 
+/// Computer shop chains to look for near the user.
 const techChains = [
   'Sigma Computer',
   'El Badr Group',
@@ -51,16 +59,45 @@ const _manual = [
   ('Smouha', 31.2156, 29.9426),
 ];
 
-String _place(String k) => k.startsWith('area_') ? t(k) : k;
+/// Place names in Arabic. Maps searches keep the English ones.
+const _arabicPlaces = {
+  'El Basatin': 'البساتين',
+  'Maadi': 'المعادي',
+  'Nasr City': 'مدينة نصر',
+  'Bostan Mall': 'مول البستان',
+  'Bostan Mall, Downtown': 'مول البستان، وسط البلد',
+  'Heliopolis': 'مصر الجديدة',
+  'Dokki': 'الدقي',
+  'Mohandessin': 'المهندسين',
+  'Smouha': 'سموحة',
+  'Cairo': 'القاهرة',
+  'Giza': 'الجيزة',
+  'Alexandria': 'الإسكندرية',
+};
+
+/// A place name in the app's language.
+String _place(String k) => k.startsWith('area_')
+    ? t(k)
+    : isAr
+    ? _arabicPlaces[k] ?? k
+    : k;
+
+/// "Area, City" in the app's language.
+String _areaLabel(TechArea a) =>
+    '${_place(a.name)}${isAr ? '،' : ','} ${_place(a.city)}';
 
 /// Great-circle distance in km.
+/// Find: #near-store #ahmed-only
 double distanceKm(double lat1, double lng1, double lat2, double lng2) {
   const r = 6371.0;
+  // Degrees to radians.
   double rad(double d) => d * math.pi / 180;
   final dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
   final a =
       math.pow(math.sin(dLat / 2), 2) +
-      math.cos(rad(lat1)) * math.cos(rad(lat2)) * math.pow(math.sin(dLng / 2), 2);
+      math.cos(rad(lat1)) *
+          math.cos(rad(lat2)) *
+          math.pow(math.sin(dLng / 2), 2);
   return 2 * r * math.asin(math.sqrt(a));
 }
 
@@ -70,6 +107,7 @@ int walkMinutes(double km) => math.max(1, (km * 1.25 / 5 * 60).round());
 /// Drive time in minutes.
 // shortcut: straight line x1.35 road factor at 22 km/h city average, ignores
 // live traffic; upgrade to the Google Routes API if the estimate must be exact.
+/// A rough drive time from the distance.
 int driveMinutes(double km) => math.max(1, (km * 1.35 / 22 * 60).round());
 
 /// Areas sorted nearest first from ([lat], [lng]).
@@ -77,11 +115,15 @@ List<(TechArea, double)> nearestAreas(double lat, double lng) =>
     [for (final a in techAreas) (a, distanceKm(lat, lng, a.lat, a.lng))]
       ..sort((x, y) => x.$2.compareTo(y.$2));
 
+/// Opens Google Maps on a search.
+/// Find: #near-store #ahmed-only
 Future<void> openMaps(String query) => launchUrl(
   Uri.https('www.google.com', '/maps/search/', {'api': '1', 'query': query}),
   mode: LaunchMode.externalApplication,
 );
 
+/// The card with the closest computer shops.
+/// Find: #near-store #ahmed-only
 class NearStoreCard extends StatefulWidget {
   const NearStoreCard({super.key});
 
@@ -90,7 +132,8 @@ class NearStoreCard extends StatefulWidget {
 }
 
 class _NearStoreCardState extends State<NearStoreCard> {
-  (String, double, double)? _picked; // manual area when GPS is off
+  (String, double, double)? _picked; // chosen by hand; wins over GPS
+  bool _choosing = false; // "Change area" was tapped
 
   @override
   Widget build(BuildContext context) {
@@ -101,12 +144,16 @@ class _NearStoreCardState extends State<NearStoreCard> {
       builder: (ctx, _) {
         final s = locationState;
         final gps = s.lat != null && s.lng != null && !s.outsideEgypt;
-        final origin = gps
-            ? (s.place ?? '', s.lat!, s.lng!)
-            : _picked == null
+        final origin = _choosing
             ? null
-            : (_place(_picked!.$1), _picked!.$2, _picked!.$3);
-        final ranked = origin == null ? null : nearestAreas(origin.$2, origin.$3);
+            : _picked != null
+            ? (_place(_picked!.$1), _picked!.$2, _picked!.$3)
+            : gps
+            ? (s.place ?? '', s.lat!, s.lng!)
+            : null;
+        final ranked = origin == null
+            ? null
+            : nearestAreas(origin.$2, origin.$3);
 
         return Container(
           padding: const EdgeInsets.all(16),
@@ -145,7 +192,10 @@ class _NearStoreCardState extends State<NearStoreCard> {
                 style: TextStyle(color: p.muted, fontSize: 12, height: 1.4),
               ),
               const SizedBox(height: 16),
-              if (ranked == null) ..._ask(ctx, p, s) else ..._result(ctx, p, v, origin!, ranked),
+              if (ranked == null)
+                ..._ask(ctx, p, s)
+              else
+                ..._result(ctx, p, v, origin!, ranked),
             ],
           ),
         );
@@ -153,6 +203,7 @@ class _NearStoreCardState extends State<NearStoreCard> {
     );
   }
 
+  /// What the card shows before it knows where the user is.
   List<Widget> _ask(BuildContext ctx, AppPalette p, LocationState s) => [
     if (s.step == LocateStep.failed && s.error != null) ...[
       Text(s.error!, style: TextStyle(color: p.red, fontSize: 13)),
@@ -162,15 +213,21 @@ class _NearStoreCardState extends State<NearStoreCard> {
       style: FilledButton.styleFrom(
         backgroundColor: p.chip,
         foregroundColor: Colors.white,
-        minimumSize: const Size.fromHeight(44),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(vibe(ctx).radius(12)),
+        minimumSize: adaptiveMinSize(ctx, 44),
+        shape: adaptiveShape(
+          ctx,
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(vibe(ctx).radius(12)),
+          ),
         ),
       ),
       onPressed: s.busy
           ? null
           : () {
-              HapticFeedback.selectionClick();
+              setState(() {
+                _picked = null;
+                _choosing = false;
+              });
               locationState.locate();
             },
       icon: const Icon(Icons.my_location_rounded, size: 18),
@@ -188,13 +245,17 @@ class _NearStoreCardState extends State<NearStoreCard> {
             label: Text(_place(m.$1)),
             onPressed: () {
               HapticFeedback.selectionClick();
-              setState(() => _picked = m);
+              setState(() {
+                _picked = m;
+                _choosing = false;
+              });
             },
           ),
       ],
     ),
   ];
 
+  /// The shops, closest first.
   List<Widget> _result(
     BuildContext ctx,
     AppPalette p,
@@ -211,14 +272,24 @@ class _NearStoreCardState extends State<NearStoreCard> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     return [
-      if (origin.$1.isNotEmpty)
-        Text(
-          t('near_from', {'place': origin.$1}),
-          style: TextStyle(color: p.muted, fontSize: 12),
-        ),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              origin.$1.isEmpty ? '' : t('near_from', {'place': origin.$1}),
+              style: TextStyle(color: p.muted, fontSize: 12),
+            ),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: p.green),
+            onPressed: () => setState(() => _choosing = true),
+            child: Text(t('near_change')),
+          ),
+        ],
+      ),
       const SizedBox(height: 4),
       Text(
-        '${area.name}, ${area.city}',
+        _areaLabel(area),
         style: TextStyle(
           color: p.text,
           fontSize: 16,
@@ -233,16 +304,16 @@ class _NearStoreCardState extends State<NearStoreCard> {
           const SizedBox(width: 12),
           Expanded(
             child: Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              [
-                t('near_eta', {'min': '${driveMinutes(km)}'}),
-                // Walking only makes sense for short hops.
-                if (km < 3) t('near_walk', {'min': '${walkMinutes(km)}'}),
-              ].join(' · '),
-              style: TextStyle(color: p.muted, fontSize: 13),
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                [
+                  t('near_eta', {'min': '${driveMinutes(km)}'}),
+                  // Walking only makes sense for short hops.
+                  if (km < 3) t('near_walk', {'min': '${walkMinutes(km)}'}),
+                ].join(' · '),
+                style: TextStyle(color: p.muted, fontSize: 13),
+              ),
             ),
-          ),
           ),
         ],
       ),
@@ -250,13 +321,17 @@ class _NearStoreCardState extends State<NearStoreCard> {
       OutlinedButton.icon(
         style: OutlinedButton.styleFrom(
           foregroundColor: p.text,
-          minimumSize: const Size.fromHeight(44),
+          minimumSize: adaptiveMinSize(context, 44),
           side: BorderSide(color: p.text.withValues(alpha: 0.16)),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(v.radius(12)),
+          shape: adaptiveShape(
+            context,
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(v.radius(12)),
+            ),
           ),
         ),
-        onPressed: () => openMaps('computer store ${area.name} ${area.city} Egypt'),
+        onPressed: () =>
+            openMaps('computer store ${area.name} ${area.city} Egypt'),
         icon: const Icon(Icons.map_outlined, size: 18),
         label: Text(t('near_open')),
       ),
@@ -277,8 +352,7 @@ class _NearStoreCardState extends State<NearStoreCard> {
       ),
       const SizedBox(height: 16),
       for (final (a, d) in ranked.skip(1).take(2))
-        InkWell(
-          borderRadius: BorderRadius.circular(8),
+        BouncyTap(
           onTap: () => openMaps('computer store ${a.name} ${a.city} Egypt'),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -286,7 +360,7 @@ class _NearStoreCardState extends State<NearStoreCard> {
               children: [
                 Expanded(
                   child: Text(
-                    '${a.name}, ${a.city}',
+                    _areaLabel(a),
                     style: TextStyle(color: p.text, fontSize: 14),
                   ),
                 ),

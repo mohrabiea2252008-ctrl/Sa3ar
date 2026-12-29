@@ -1,6 +1,9 @@
+// Part: #ahmed-only
+// The sheet where the user picks the accent colour.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'bouncy_tap.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 
@@ -13,6 +16,7 @@ Future<void> showAccentPicker(BuildContext context) =>
       builder: (_) => const _AccentPicker(),
     );
 
+/// The sheet with the hue slider and ready colours.
 class _AccentPicker extends StatelessWidget {
   const _AccentPicker();
 
@@ -110,7 +114,9 @@ class _AccentPicker extends StatelessWidget {
                       child: Slider(
                         min: 0,
                         max: 360,
-                        value: hue < 0 ? 0 : hue, // White sits off the hue wheel
+                        value: hue < 0
+                            ? 0
+                            : hue, // White sits off the hue wheel
                         label: '${hue.round()}°',
                         semanticFormatterCallback: (v) =>
                             '${t('accent')} ${v.round()}°',
@@ -133,11 +139,8 @@ class _AccentPicker extends StatelessWidget {
                           button: true,
                           selected: (hue - h).abs() < 1,
                           label: name,
-                          child: GestureDetector(
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              appAccentHue.value = h;
-                            },
+                          child: BouncyTap(
+                            onTap: () => appAccentHue.value = h,
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 200),
                               width: 40,

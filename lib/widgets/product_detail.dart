@@ -1,25 +1,37 @@
+// Part: #ahmed-only
 // Native product page: price breakdown, deal score, fee + delivery calculator, recorded
 // price history, and every store ranked by final price. Store pages only open in the
 // external browser from "Open store page"; tapping a product never opens a WebView.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import 'adaptive.dart';
+
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_state.dart';
+import '../core/store_link.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
-import '../engine/builder.dart' show Governorate;
+import '../engine/builder.dart' show DiscountCheck, Governorate, checkDiscount;
+import '../engine/insight.dart' show last30Days;
 import 'delivery_locator.dart';
+import 'motion.dart';
 import 'pill_chip.dart';
+import 'price_truth.dart';
+import 'product_actions.dart';
 import 'product_card.dart';
+import 'toast.dart';
 
+/// Scrolling that bounces at the ends.
 const kScroll = AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics());
 
+/// Opens the product page and counts the view.
+/// Find: #navigation #ahmed-only
 void openProduct(BuildContext context, Product p, {String? heroTag}) {
-  HapticFeedback.selectionClick();
+  appState.noteView(p.id); // feeds the "Most viewed" sort
   Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => ProductScreen(product: p, heroTag: heroTag),
@@ -49,10 +61,7 @@ class RegionRow extends StatelessWidget {
                 label: t('gov_${g.name}'),
                 icon: Icons.local_shipping_outlined,
                 selected: appState.governorate == g,
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  appState.setGovernorate(g);
-                },
+                onTap: () => appState.setGovernorate(g),
               ),
           ],
         ),
@@ -61,6 +70,7 @@ class RegionRow extends StatelessWidget {
   );
 }
 
+/// The product page.
 class ProductScreen extends StatelessWidget {
   final Product product;
   final String? heroTag;
@@ -71,7 +81,12 @@ class ProductScreen extends StatelessWidget {
     final pal = palette(context);
     final offers = appState.offersFor(product);
     final best = offers.isEmpty ? null : offers.first;
-    final head = best ?? product;
+    final head =
+        best ??
+        appState.productById(product.id) ??
+        appState.alerts.where((x) => x.id == product.id).firstOrNull ??
+        product;
+    final truth = truthOf(head);
     final totals = [for (final o in offers) o.total ?? 0];
     final worst = totals.isEmpty ? 0.0 : totals.reduce(math.max);
     final sticker = offers.isEmpty
@@ -82,172 +97,268 @@ class ProductScreen extends StatelessWidget {
         ((offers[0].total ?? 0) - (offers[1].total ?? 0)).abs() < 0.01;
     final tracked = appState.alerts.contains(product);
 
+    // Sideways: photo, name and Track price on the left; payment, price
+    // breakdown and the ranked stores scroll on the right.
+    final land = isLandscape(context);
+    Widget image(double? h) => SizedBox(
+      height: h,
+      child: ProductImage(
+        url: head.imageUrl,
+        category: head.category,
+        referer: head.referer,
+        radius: 24,
+        heroTag: heroTag,
+        large: true,
+      ),
+    );
+    final top = <Widget>[
+      const SizedBox(height: 14),
+      Text(
+        head.name,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          fontSize: 19,
+          height: 1.25,
+          color: pal.text,
+        ),
+      ),
+      if (!head.forSale)
+        _Banner(
+          icon: head.stock == Stock.soon
+              ? Icons.schedule_rounded
+              : Icons.remove_shopping_cart_outlined,
+          color: pal.sage,
+          text:
+              '${priceText(head)}. '
+              '${t(head.stock == Stock.soon ? 'soon_note' : 'gone_note', {'store': head.store})}',
+        ),
+      if (head.forSale && head.verdict != null) ...[
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 10,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            VerdictChip(head.verdict!, t('verdict_${head.verdict!.name}')),
+            if (truth != null) TruthBadge(truth),
+            Text(
+              t(switch (head.verdict!) {
+                DealVerdict.allTimeLow || DealVerdict.greatDeal => 'advice_buy',
+                DealVerdict.fairPrice => 'advice_fair',
+                DealVerdict.inflated => 'advice_wait',
+              }),
+              style: TextStyle(
+                color: pal.text,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ],
+    ];
+    // Under the price, so the number people came for stays first. With no price to show,
+    // the alert is what they came for: then it leads.
+    final tools = [
+      const SizedBox(height: 14),
+      QuickAlerts(head),
+      const SizedBox(height: 14),
+      ProductTools(head),
+    ];
+    final details = <Widget>[
+      if (best == null) ...tools,
+      const SizedBox(height: 12),
+      Text(t('pay_with'), style: TextStyle(color: pal.muted, fontSize: 12)),
+      const SizedBox(height: 6),
+      const PayWithRow(),
+      const SizedBox(height: 10),
+      Text(t('region'), style: TextStyle(color: pal.muted, fontSize: 12)),
+      const SizedBox(height: 6),
+      const RegionRow(),
+      if (best != null) ...[
+        _Summary(best),
+        if (_discountBanner(context, best) case final b?) b,
+        if (appState.targetFor(product) case final tg?)
+          _Banner(
+            icon: appState.targetReached(best)
+                ? Icons.flag_rounded
+                : Icons.outlined_flag_rounded,
+            color: appState.targetReached(best) ? pal.green : pal.sage,
+            text: t(
+              appState.targetReached(best)
+                  ? 'target_reached'
+                  : 'target_waiting',
+              {'p': formatEgp(tg)},
+            ),
+          ),
+        ...tools,
+        if (best.amounts != null) _Breakdown(best),
+        if (sticker != null && sticker < (best.total ?? 0) - 0.01)
+          _Banner(
+            icon: Icons.lightbulb_outline_rounded,
+            color: pal.lavender,
+            text: t('sticker_vs_real', {
+              'a': formatEgp(sticker),
+              'b': best.price,
+            }),
+          ),
+        _Banner(
+          icon: Icons.verified_outlined,
+          color: pal.sage,
+          text: tie
+              ? t('tie_wins', {'store': best.store})
+              : t('lowest_final', {'store': best.store}),
+        ),
+      ],
+      _History(head),
+      Padding(
+        padding: const EdgeInsets.only(top: 18, bottom: 4),
+        child: Text(
+          t('stores_ranked'),
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
+            color: pal.text,
+          ),
+        ),
+      ),
+      if (offers.isEmpty && head.forSale)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Text(t('no_offer_method'), style: TextStyle(color: pal.muted)),
+        ),
+    ];
+    final offerList = SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      sliver: SliverList.builder(
+        itemCount: offers.length,
+        itemBuilder: (_, i) => Stagger(
+          index: i,
+          child: OfferCard(offer: offers[i], isBest: i == 0, worst: worst),
+        ),
+      ),
+    );
+    final trackBar = Row(
+      children: [
+        Expanded(
+          child: SizedBox(
+            height: land ? 44 : 52,
+            child: LiquidTrackButton(
+              tracked: tracked,
+              label: tracked ? t('remove_alert') : t('track_price'),
+              base: pal.sage.withValues(alpha: 0.45),
+              fill: pal.chip,
+              onBase: pal.text,
+              onFill: pal.chipText,
+              onPressed: () => appState.toggleAlert(product),
+            ),
+          ),
+        ),
+        if (tracked) ...[
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            tooltip: t('set_target'),
+            onPressed: () => editTarget(context, product),
+            icon: const Icon(Icons.flag_outlined),
+          ),
+        ],
+      ],
+    );
+
     return Scaffold(
       appBar: AppBar(
         backgroundColor: pal.bg,
         surfaceTintColor: Colors.transparent,
+        toolbarHeight: land ? 48 : null,
         title: Text(
           t('product'),
           style: TextStyle(fontWeight: FontWeight.w700, color: pal.text),
         ),
       ),
-      body: Scrollbar(
-        child: CustomScrollView(
-          physics: kScroll,
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-              sliver: SliverList.list(
+      body: land
+          ? SafeArea(
+              top: false,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   SizedBox(
-                    height: 200,
-                    child: ProductImage(
-                      url: head.imageUrl,
-                      category: head.category,
-                      referer: head.referer,
-                      radius: 24,
-                      heroTag: heroTag,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    head.name,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 19,
-                      height: 1.25,
-                      color: pal.text,
-                    ),
-                  ),
-                  if (head.verdict != null) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        VerdictChip(
-                          head.verdict!,
-                          t('verdict_${head.verdict!.name}'),
+                    width: MediaQuery.sizeOf(context).width * 0.36,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 8, 12),
+                      // The photo gives way first; what still does not fit scrolls,
+                      // and Track price stays under the thumb.
+                      child: LayoutBuilder(
+                        builder: (context, box) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    image(
+                                      (box.maxHeight * 0.45).clamp(72, 320),
+                                    ),
+                                    ...top,
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            trackBar,
+                          ],
                         ),
-                        Text(
-                          t(switch (head.verdict!) {
-                            DealVerdict.allTimeLow ||
-                            DealVerdict.greatDeal => 'advice_buy',
-                            DealVerdict.fairPrice => 'advice_fair',
-                            DealVerdict.inflated => 'advice_wait',
-                          }),
-                          style: TextStyle(
-                            color: pal.text,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Scrollbar(
+                      child: CustomScrollView(
+                        key: const PageStorageKey('product-side'),
+                        physics: kScroll,
+                        slivers: [
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
+                            sliver: SliverList.list(children: details),
                           ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  Text(
-                    t('pay_with'),
-                    style: TextStyle(color: pal.muted, fontSize: 12),
-                  ),
-                  const SizedBox(height: 6),
-                  const PayWithRow(),
-                  const SizedBox(height: 10),
-                  Text(
-                    t('region'),
-                    style: TextStyle(color: pal.muted, fontSize: 12),
-                  ),
-                  const SizedBox(height: 6),
-                  const RegionRow(),
-                  if (best != null) ...[
-                    _Summary(best),
-                    if (best.amounts != null) _Breakdown(best),
-                    if (sticker != null && sticker < (best.total ?? 0) - 0.01)
-                      _Banner(
-                        icon: Icons.lightbulb_outline_rounded,
-                        color: pal.lavender,
-                        text: t('sticker_vs_real', {
-                          'a': formatEgp(sticker),
-                          'b': best.price,
-                        }),
-                      ),
-                    _Banner(
-                      icon: Icons.verified_outlined,
-                      color: pal.sage,
-                      text: tie
-                          ? t('tie_wins', {'store': best.store})
-                          : t('lowest_final', {'store': best.store}),
-                    ),
-                  ],
-                  _History(head),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 18, bottom: 4),
-                    child: Text(
-                      t('stores_ranked'),
-                      style: TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                        color: pal.text,
+                          offerList,
+                        ],
                       ),
                     ),
                   ),
-                  if (offers.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(
-                        t('no_offer_method'),
-                        style: TextStyle(color: pal.muted),
-                      ),
+                ],
+              ),
+            )
+          : Scrollbar(
+              child: CustomScrollView(
+                key: const PageStorageKey('product-up'),
+                physics: kScroll,
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                    sliver: SliverList.list(
+                      children: [image(200), ...top, ...details],
                     ),
+                  ),
+                  offerList,
                 ],
               ),
             ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-              sliver: SliverList.builder(
-                itemCount: offers.length,
-                itemBuilder: (_, i) => Stagger(
-                  index: i,
-                  child: OfferCard(
-                    offer: offers[i],
-                    isBest: i == 0,
-                    worst: worst,
-                  ),
-                ),
-              ),
+      bottomNavigationBar: land
+          ? null
+          : SafeArea(
+              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+              child: trackBar,
             ),
-          ],
-        ),
-      ),
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: SizedBox(
-          height: 52,
-          child: FilledButton.icon(
-            style: FilledButton.styleFrom(
-              backgroundColor: pal.chip,
-              foregroundColor: pal.chipText,
-              shape: const StadiumBorder(),
-            ),
-            onPressed: () {
-              HapticFeedback.lightImpact();
-              appState.toggleAlert(product);
-            },
-            icon: Icon(
-              tracked ? Icons.notifications_active : Icons.notifications_none,
-            ),
-            label: Text(tracked ? t('remove_alert') : t('track_price')),
-          ),
-        ),
-      ),
     );
   });
 }
 
 /// Fades and lifts a row in once, staggered by [index]; capped so long lists don't wait.
+/// With animations turned off the row is simply there.
 class Stagger extends StatelessWidget {
   final int index;
   final Widget child;
@@ -255,7 +366,20 @@ class Stagger extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(begin: 0, end: 1),
+    // Rows that come in while the list is moving are simply there: an entrance is for
+    // opening a screen, not for scrolling.
+    tween: Tween(
+      begin:
+          MediaQuery.disableAnimationsOf(context) ||
+              (Scrollable.maybeOf(context)
+                      ?.position
+                      .isScrollingNotifier
+                      .value ??
+                  false)
+          ? 1
+          : 0,
+      end: 1,
+    ),
     duration: Duration(milliseconds: 260 + 50 * math.min(index, 6)),
     curve: Curves.easeOutCubic,
     // Rows swing up into place in 3D (perspective + X tilt), not just fade.
@@ -274,6 +398,7 @@ class Stagger extends StatelessWidget {
   );
 }
 
+/// The box around each part of the page.
 class _Card extends StatelessWidget {
   final Widget child;
   final Color? color;
@@ -290,6 +415,99 @@ class _Card extends StatelessWidget {
   );
 }
 
+/// Banner from [checkDiscount] for the best offer, or null when it has nothing to say.
+Widget? _discountBanner(BuildContext context, Product best) {
+  final b = best.amounts?.base;
+  if (b == null) return null;
+  final c = checkDiscount(b, best.wasBase, best.history, best.historyTimes);
+  if (c == null) return null;
+  final pal = palette(context);
+  return _Banner(
+    icon: c.kind == DiscountCheck.real
+        ? Icons.verified_rounded
+        : Icons.info_outline_rounded,
+    color: c.kind == DiscountCheck.real ? pal.green : pal.lavender,
+    text: t('discount_${c.kind.name}', {
+      'low': formatEgp(c.low),
+      'high': formatEgp(c.high),
+    }),
+  );
+}
+
+/// Arabic or Latin digits typed by the user -> a number (null when empty).
+/// Find: #validation #ahmed-only
+double? parseTypedEgp(String s) {
+  final digits = s
+      .replaceAllMapped(
+        RegExp('[\u0660-\u0669]'),
+        (m) => '${m[0]!.codeUnitAt(0) - 0x660}',
+      )
+      .replaceAll(RegExp('[^0-9]'), '');
+  return double.tryParse(digits);
+}
+
+/// Asks for the price the user waits for. An empty field clears it.
+Future<void> editTarget(BuildContext context, Product p) async {
+  final r = await showDialog<String>(
+    context: context,
+    builder: (_) => _TargetDialog(p),
+  );
+  if (r == null) return;
+  await appState.setTarget(p, parseTypedEgp(r));
+}
+
+/// Owns its text controller: the dialog still draws the field while it fades out.
+class _TargetDialog extends StatefulWidget {
+  final Product p;
+  const _TargetDialog(this.p);
+
+  @override
+  State<_TargetDialog> createState() => _TargetDialogState();
+}
+
+class _TargetDialogState extends State<_TargetDialog> {
+  late final _c = TextEditingController(
+    text: appState.targetFor(widget.p)?.round().toString() ?? '',
+  );
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: Text(t('set_target')),
+    content: TextField(
+      controller: _c,
+      autofocus: true,
+      keyboardType: TextInputType.number,
+      onSubmitted: (v) => Navigator.pop(context, v),
+      decoration: InputDecoration(
+        labelText: t('target_label'),
+        // Sold out or not out yet: there is no price today to mention.
+        helperText: widget.p.forSale
+            ? t('target_help', {'p': widget.p.price})
+            : null,
+        helperMaxLines: 3,
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: Text(t('cancel')),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, _c.text),
+        child: Text(t('save')),
+      ),
+    ],
+  );
+}
+
+/// Best price at the top.
 class _Summary extends StatelessWidget {
   final Product best;
   const _Summary(this.best);
@@ -323,8 +541,12 @@ class _Summary extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '${best.store} · ${storesLabel(best.offers)}',
-                  maxLines: 1,
+                  [
+                    best.store,
+                    storesLabel(best.offers),
+                    if (best.readAt != null) agoText(best.readAt!),
+                  ].join(' · '),
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: pal.muted, fontSize: 12),
                 ),
@@ -338,6 +560,8 @@ class _Summary extends StatelessWidget {
   }
 }
 
+/// Price, fee, delivery and promo, one by one.
+/// Find: #final-price #ahmed-only
 class _Breakdown extends StatelessWidget {
   final Product best;
   const _Breakdown(this.best);
@@ -397,9 +621,16 @@ class _Breakdown extends StatelessWidget {
                               ),
                             ),
                           ),
-                          Text(
-                            t('final_total'),
-                            style: TextStyle(color: pal.muted, fontSize: 10),
+                          Flexible(
+                            child: FittedBox(
+                              child: Text(
+                                t('final_total'),
+                                style: TextStyle(
+                                  color: pal.muted,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -430,6 +661,7 @@ class _Breakdown extends StatelessWidget {
   }
 }
 
+/// One line of the chart's key.
 class _Legend extends StatelessWidget {
   final Color color;
   final String label, value;
@@ -456,12 +688,18 @@ class _Legend extends StatelessWidget {
               style: TextStyle(color: pal.muted, fontSize: 12),
             ),
           ),
-          Text(
-            value,
-            style: TextStyle(
-              fontWeight: FontWeight.w700,
-              fontSize: 12,
-              color: pal.text,
+          const SizedBox(width: 6),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                  color: pal.text,
+                ),
+              ),
             ),
           ),
         ],
@@ -470,6 +708,7 @@ class _Legend extends StatelessWidget {
   }
 }
 
+/// A coloured message line.
 class _Banner extends StatelessWidget {
   final IconData icon;
   final Color color;
@@ -498,6 +737,7 @@ class _Banner extends StatelessWidget {
   }
 }
 
+/// The 30-day price chart and its verdict.
 class _History extends StatelessWidget {
   final Product p;
   const _History(this.p);
@@ -505,16 +745,7 @@ class _History extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = palette(context);
-    // Last 30 days; points saved before timestamps existed are kept.
-    final now = DateTime.now();
-    final vs = <double>[];
-    final ts = <DateTime?>[];
-    for (var i = 0; i < p.history.length; i++) {
-      final at = i < p.historyTimes.length ? p.historyTimes[i] : null;
-      if (at != null && now.difference(at).inDays > 30) continue;
-      vs.add(p.history[i]);
-      ts.add(at);
-    }
+    final (prices: vs, times: ts) = last30Days(p.history, p.historyTimes);
     final hi = vs.isEmpty ? 0.0 : vs.reduce(math.max);
     final drop = vs.length < 2 || hi <= 0 ? 0.0 : (hi - vs.last) / hi * 100;
     return _Card(
@@ -538,6 +769,13 @@ class _History extends StatelessWidget {
           ],
           const SizedBox(height: 10),
           PriceChart(values: vs, times: ts),
+          if (p.forSale && truthOf(p) == null) ...[
+            const SizedBox(height: 6),
+            Text(
+              t('truth_wait'),
+              style: TextStyle(color: pal.muted, fontSize: 12),
+            ),
+          ],
         ],
       ),
     );
@@ -545,6 +783,7 @@ class _History extends StatelessWidget {
 }
 
 /// Price history: touch or drag to read the price at any point.
+/// Find: #price-history #ahmed-only
 class PriceChart extends StatefulWidget {
   final List<double> values;
   final List<DateTime?> times;
@@ -669,6 +908,7 @@ class _PriceChartState extends State<PriceChart> {
 }
 
 /// Smooth (Catmull-Rom → cubic Bézier) price line with a scrub dot and a floating price label.
+/// Find: #custom-drawing #ahmed-only
 class ChartPainter extends CustomPainter {
   final List<double> v;
   final int selected;
@@ -783,6 +1023,8 @@ class ChartPainter extends CustomPainter {
       old.label != label;
 }
 
+/// Draws the ring of price parts.
+/// Find: #custom-drawing #ahmed-only
 class DonutPainter extends CustomPainter {
   final List<double> values;
   final List<Color> colors;
@@ -872,9 +1114,12 @@ class OfferCard extends StatelessWidget {
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        // Its own key: without one it reads the page's saved scroll position as "open".
         child: ExpansionTile(
+          key: PageStorageKey('offer-${offer.store}-${offer.url}'),
           shape: const Border(),
           collapsedShape: const Border(),
+          onExpansionChanged: (_) => HapticFeedback.lightImpact(),
           title: Wrap(
             spacing: 6,
             runSpacing: 4,
@@ -889,9 +1134,18 @@ class OfferCard extends StatelessWidget {
               offer.verified
                   ? _Tag(t('verified'), pal.green, pal.card)
                   : _Tag(t('marketplace'), pal.lavender, pal.text),
-              if (isBest) _Tag(t('best'), pal.chip, pal.chipText),
+              if (isBest)
+                offer.saves == null
+                    ? _Tag(t('best'), pal.chip, pal.chipText)
+                    : BestPriceBadge(offer.saves!),
               if (offer.discount != null)
                 _Tag('-${offer.discount}%', pal.red, Colors.white),
+              if (!offer.stockKnown)
+                _Tag(
+                  t('stock_unconfirmed'),
+                  pal.muted.withValues(alpha: 0.25),
+                  pal.text,
+                ),
             ],
           ),
           subtitle: Column(
@@ -923,13 +1177,21 @@ class OfferCard extends StatelessWidget {
               ],
             ],
           ),
-          trailing: AnimatedEgp(
-            total,
-            format: formatEgp,
-            style: TextStyle(
-              fontWeight: FontWeight.w800,
-              fontSize: 15,
-              color: pal.text,
+          trailing: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: MediaQuery.sizeOf(context).width * 0.28,
+            ),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: AnimatedEgp(
+                total,
+                format: formatEgp,
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                  color: pal.text,
+                ),
+              ),
             ),
           ),
           children: [
@@ -952,23 +1214,19 @@ class OfferCard extends StatelessWidget {
                     TextButton.icon(
                       icon: const Icon(Icons.open_in_new, size: 18),
                       label: Text(t('open_store')),
-                      onPressed: () => launchUrl(
-                        Uri.parse(offer.url),
-                        mode: LaunchMode.externalApplication,
+                      onPressed: () => openLink(
+                        context,
+                        linkFor(offer.store, offer.url, offer.name),
                       ),
                     ),
                     TextButton.icon(
                       icon: const Icon(Icons.link, size: 18),
                       label: Text(t('copy_link')),
-                      onPressed: () async {
-                        await Clipboard.setData(ClipboardData(text: offer.url));
-                        HapticFeedback.lightImpact();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(t('link_copied'))),
-                          );
-                        }
-                      },
+                      onPressed: () => copyText(
+                        context,
+                        '${linkFor(offer.store, offer.url, offer.name)}',
+                        t('link_copied'),
+                      ),
                     ),
                   ],
                 ),
@@ -981,6 +1239,7 @@ class OfferCard extends StatelessWidget {
   }
 }
 
+/// A small label.
 class _Tag extends StatelessWidget {
   final String text;
   final Color bg, fg;
