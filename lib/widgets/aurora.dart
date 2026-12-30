@@ -1,11 +1,15 @@
+// Part: #jo-only
+// The soft moving background and the tab bar.
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
 
+/// The slow moving background behind the pages.
 class AuroraBackground extends StatefulWidget {
   final Widget child;
   final double horizon;
@@ -15,16 +19,45 @@ class AuroraBackground extends StatefulWidget {
   State<AuroraBackground> createState() => _AuroraBackgroundState();
 }
 
-class _AuroraBackgroundState extends State<AuroraBackground>
-    with SingleTickerProviderStateMixin {
-  late final _ctrl = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 40),
-  )..repeat();
+class _AuroraBackgroundState extends State<AuroraBackground> {
+  // The scene drifts through one loop in 40 s, under a pixel per frame, so
+  // 12 updates a second look the same as 60 and cost a fifth of the drawing.
+  static const _loop = Duration(seconds: 40);
+  static const _step = Duration(milliseconds: 83);
+  static final _clock = Stopwatch()..start(); // shared: no jump between screens
+  final _t = ValueNotifier<double>(0);
+  Timer? _timer;
+  bool _visible = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Off when the screen is covered by another route (TickerMode) or motion is off.
+    _visible =
+        TickerMode.of(context) && !MediaQuery.disableAnimationsOf(context);
+    _sync();
+  }
+
+  /// Runs the timer only while the background can be seen.
+  void _sync() {
+    if (_visible && _timer == null) {
+      _tick();
+      _timer = Timer.periodic(_step, (_) => _tick());
+    } else if (!_visible) {
+      _timer?.cancel();
+      _timer = null;
+    }
+  }
+
+  /// Moves the picture one step.
+  void _tick() => _t.value =
+      (_clock.elapsedMilliseconds % _loop.inMilliseconds) /
+      _loop.inMilliseconds;
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _timer?.cancel();
+    _t.dispose();
     super.dispose();
   }
 
@@ -37,7 +70,7 @@ class _AuroraBackgroundState extends State<AuroraBackground>
           child: RepaintBoundary(
             child: CustomPaint(
               painter: SpacePainter(
-                still ? const AlwaysStoppedAnimation(0.15) : _ctrl,
+                still ? const AlwaysStoppedAnimation(0.15) : _t,
                 palette(context),
                 isDark(context),
                 widget.horizon,
@@ -51,8 +84,10 @@ class _AuroraBackgroundState extends State<AuroraBackground>
   }
 }
 
+/// Draws the background.
+/// Find: #custom-drawing #jo-only
 class SpacePainter extends CustomPainter {
-  final Animation<double> t;
+  final ValueListenable<double> t;
   final AppPalette p;
   final bool dark;
   final double horizon;
@@ -181,6 +216,7 @@ class SpacePainter extends CustomPainter {
   bool shouldRepaint(SpacePainter o) =>
       o.p != p || o.dark != dark || o.t != t || o.horizon != horizon;
 }
+
 /// One floating-nav destination.
 class PillNavItem {
   final IconData icon, selectedIcon;
@@ -189,33 +225,23 @@ class PillNavItem {
   const PillNavItem(this.icon, this.selectedIcon, this.label, {this.badge = 0});
 }
 
-/// Floating bar; the selected tab sits on a sliding surface step that follows
-/// the finger during a swipe (pass the tab [controller]).
+/// Floating bar; the selected tab sits on a surface step.
 class PillNav extends StatelessWidget {
   final int index;
   final List<PillNavItem> items;
   final ValueChanged<int> onTap;
-  final PageController? controller;
   const PillNav({
     super.key,
     required this.index,
     required this.items,
     required this.onTap,
-    this.controller,
   });
-
-  double _page() {
-    final c = controller;
-    return c != null && c.hasClients && c.position.haveDimensions
-        ? c.page ?? index.toDouble()
-        : index.toDouble();
-  }
 
   @override
   Widget build(BuildContext context) {
     final p = palette(context);
     final v = vibe(context);
-    final outer = v.radius(24), inner = math.max(2.0, outer - 6);
+    final outer = v.radius(24), inner = math.max<double>(2, outer - 6);
     return SafeArea(
       top: false,
       minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -239,26 +265,11 @@ class PillNav extends StatelessWidget {
                 final w = c.maxWidth / items.length;
                 return Stack(
                   children: [
-                    AnimatedBuilder(
-                      animation: controller ?? const AlwaysStoppedAnimation(0),
-                      builder: (_, child) {
-                        final pg = _page();
-                        final f = pg - pg.floorToDouble();
-                        final stretch =
-                            math.sin(f * math.pi) *
-                            switch (v.vibe) {
-                              Vibe.formal => 0.15,
-                              Vibe.playful => 0.45,
-                              Vibe.gaming => 0.0,
-                            };
-                        return PositionedDirectional(
-                          start: w * pg - w * stretch / 2,
-                          top: 0,
-                          bottom: 0,
-                          width: w * (1 + stretch),
-                          child: child!,
-                        );
-                      },
+                    PositionedDirectional(
+                      start: w * index,
+                      top: 0,
+                      bottom: 0,
+                      width: w,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(inner),
@@ -287,6 +298,7 @@ class PillNav extends StatelessWidget {
     );
   }
 
+  /// One tab button in the bar.
   Widget _item(BuildContext context, int i, bool sel) {
     final p = palette(context);
     final it = items[i];
@@ -301,10 +313,7 @@ class PillNav extends StatelessWidget {
       label: it.label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () {
-          if (!sel) HapticFeedback.selectionClick();
-          onTap(i);
-        },
+        onTap: () => onTap(i),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

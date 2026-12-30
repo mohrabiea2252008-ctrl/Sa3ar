@@ -1,3 +1,4 @@
+// Part: #jo-only
 // HttpFetcher against a local server that behaves like the Cloudflare-fronted stores
 // measured on 2026-12-07 (no network needed).
 import 'dart:io';
@@ -30,18 +31,42 @@ void main() {
   });
   tearDown(() => server.close(force: true));
 
+  test(
+    '113: a website that does not exist is asked once, not for every page',
+    () async {
+      final f = HttpFetcher();
+      expect(await f.get('https://no-such-store.invalid/a'), isNull);
+      expect(f.why, 'address');
+      final asked = f.requests;
+      for (var i = 0; i < 20; i++) {
+        expect(await f.get('https://no-such-store.invalid/$i'), isNull);
+      }
+      expect(f.requests, asked);
+      expect(f.why, 'address');
+    },
+  );
+
   // Runs first: the learned identity is per host and lasts for the whole run.
-  test('a 403 is retried once as the honest app, then remembered per host', () async {
-    final f = HttpFetcher();
-    expect(await f.get(url('/a')), '[{"ok": true}]');
-    expect([for (final r in seen) r.$1], [HttpFetcher.ua, HttpFetcher.honestUa]);
-    expect(await f.get(url('/b')), '[{"ok": true}]');
-    expect(seen.length, 3, reason: 'the next page goes honest straight away');
-    expect(seen.last.$1, HttpFetcher.honestUa);
-  });
+  test(
+    'a 403 is retried once as the honest app, then remembered per host',
+    () async {
+      final f = HttpFetcher();
+      expect(await f.get(url('/a')), '[{"ok": true}]');
+      expect(
+        [for (final r in seen) r.$1],
+        [HttpFetcher.ua, HttpFetcher.honestUa],
+      );
+      expect(await f.get(url('/b')), '[{"ok": true}]');
+      expect(seen.length, 3, reason: 'the next page goes honest straight away');
+      expect(seen.last.$1, HttpFetcher.honestUa);
+    },
+  );
 
   test('JSON endpoints are requested as JSON, not as a page visit', () async {
-    expect(await Ctx(HttpFetcher(), _NoWeb()).text(url('/products.json')), isNotNull);
+    expect(
+      await Ctx(HttpFetcher(), _NoWeb()).text(url('/products.json')),
+      isNotNull,
+    );
     expect(seen, isNotEmpty);
     expect(seen.every((r) => r.$2 == 'application/json'), isTrue);
   });

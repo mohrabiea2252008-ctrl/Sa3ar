@@ -1,20 +1,25 @@
+// Part: #jo-only
 // Home header in the "wallet" style: rolling tracked-count, a stack of deal cards
 // you can shuffle with Kali Neon Blue & Cyan glow, and round quick actions.
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+
+import 'adaptive.dart';
+
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../core/app_state.dart';
 import '../core/strings.dart';
 import '../core/theme.dart';
 import '../data/models.dart';
 import 'bouncy_tap.dart';
 import 'product_card.dart';
 import 'product_detail.dart' show openProduct;
+import 'ambient.dart';
 
-/// Big count that rolls up from 0; the eye hides it behind a blur.
+/// Big count that rolls up from 0; the eye turns it into dots.
 class BalanceHeader extends StatefulWidget {
   final int tracked, drops, stores;
   final VoidCallback onDrops;
@@ -42,9 +47,11 @@ class _BalanceHeaderState extends State<BalanceHeader> {
       children: [
         Row(
           children: [
-            Text(
-              t('products_tracked'),
-              style: TextStyle(color: p.muted, fontWeight: FontWeight.w500),
+            Flexible(
+              child: Text(
+                t('products_tracked'),
+                style: TextStyle(color: p.muted, fontWeight: FontWeight.w500),
+              ),
             ),
             IconButton(
               visualDensity: VisualDensity.compact,
@@ -52,7 +59,6 @@ class _BalanceHeaderState extends State<BalanceHeader> {
               color: p.muted,
               tooltip: t('products_tracked'),
               onPressed: () {
-                HapticFeedback.selectionClick();
                 setState(() => _hidden = !_hidden);
               },
               icon: Icon(
@@ -64,43 +70,35 @@ class _BalanceHeaderState extends State<BalanceHeader> {
           ],
         ),
         TweenAnimationBuilder<double>(
-          tween: Tween(begin: _hidden ? 0 : 12, end: _hidden ? 12 : 0),
-          duration: const Duration(milliseconds: 350),
-          builder: (_, blur, child) => ImageFiltered(
-            imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-            child: child,
-          ),
-          child: TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: widget.tracked.toDouble()),
-            duration: const Duration(milliseconds: 1400),
-            curve: Curves.easeOutExpo,
-            builder: (_, v, __) => FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: AlignmentDirectional.centerStart,
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: _fmt.format(v.round())),
-                    TextSpan(
-                      text: '  ${t('live')}',
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: p.muted,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0,
-                      ),
+          tween: Tween(begin: 0, end: widget.tracked.toDouble()),
+          duration: const Duration(milliseconds: 1400),
+          curve: Curves.easeOutExpo,
+          builder: (_, v, __) => FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: _hidden ? '••••' : _fmt.format(v.round())),
+                  TextSpan(
+                    text: '  ${t(appState.demo ? 'saved' : 'live')}',
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: p.muted,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0,
                     ),
-                  ],
-                ),
-                style: TextStyle(
-                  fontSize: 48,
-                  height: 1.1,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -1,
-                  color: p.text,
-                  fontFamily: vibe(context).gaming ? 'monospace' : null,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+                  ),
+                ],
+              ),
+              style: TextStyle(
+                fontSize: 48,
+                height: 1.1,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -1,
+                color: p.text,
+                fontFamily: vibe(context).gaming ? 'monospace' : null,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
@@ -111,7 +109,7 @@ class _BalanceHeaderState extends State<BalanceHeader> {
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            GestureDetector(
+            BouncyTap(
               onTap: widget.onDrops,
               child: Container(
                 padding: const EdgeInsets.symmetric(
@@ -154,6 +152,7 @@ class _BalanceHeaderState extends State<BalanceHeader> {
     );
   }
 }
+
 /// Up to 3 top deals as stacked cards: tap the front one to open it, tap a back
 /// one or swipe the front one sideways to shuffle.
 class DealStack extends StatefulWidget {
@@ -170,9 +169,22 @@ class _DealStackState extends State<DealStack>
   late final _shine = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 3200),
-  )..repeat();
+  );
+
+  /// The idle wobble plays a couple of times, then rests (no endless repaint).
+  void _wobble() {
+    _shine.stop();
+    loopWhile(context, _shine, count: 2);
+  }
+
   List<String> _order = [];
   double _drag = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    loopWhile(context, _shine, count: 2);
+  }
 
   @override
   void dispose() {
@@ -180,29 +192,31 @@ class _DealStackState extends State<DealStack>
     super.dispose();
   }
 
+  /// The top three deals in the order they are stacked.
   List<Product> get _cards {
     final top = widget.deals.take(3).toList();
     final ids = top.map((e) => e.id).toList();
     _order = [
-      ...ids.reversed.where(
-        (id) => !_order.contains(id),
-      ),
+      ...ids.reversed.where((id) => !_order.contains(id)),
       ..._order.where(ids.contains),
     ];
     return [for (final id in _order) top.firstWhere((e) => e.id == id)];
   }
 
+  /// Brings one card to the front.
   void _toFront(String id) {
-    HapticFeedback.lightImpact();
     setState(() => _order = [..._order.where((e) => e != id), id]);
+    _wobble();
   }
 
+  /// Sends the front card to the back.
   void _sendBack() {
     HapticFeedback.lightImpact();
     setState(() {
       _order = [_order.last, ..._order.take(_order.length - 1)];
       _drag = 0;
     });
+    _wobble();
   }
 
   @override
@@ -238,11 +252,13 @@ class _DealStackState extends State<DealStack>
     );
   }
 
-  Widget _back(Product p) => GestureDetector(
+  /// A card behind the front one.
+  Widget _back(Product p) => BouncyTap(
     onTap: () => _toFront(p.id),
     child: _DealCard(p: p, colors: _colorsFor(p), shine: null),
   );
 
+  /// The front card, which can be swiped.
   Widget _front(Product p) => GestureDetector(
     onHorizontalDragUpdate: (d) => setState(() => _drag += d.delta.dx),
     onHorizontalDragEnd: (d) {
@@ -276,11 +292,15 @@ class _DealStackState extends State<DealStack>
       child: BouncyTap(
         scale: 0.97,
         onTap: () => openProduct(context, p, heroTag: 'stack-${p.id}'),
-        child: _DealCard(p: p, colors: _colorsFor(p), shine: _shine),
+        // Cached picture: the wobble only moves it, it does not redraw shadows and photo.
+        child: RepaintBoundary(
+          child: _DealCard(p: p, colors: _colorsFor(p), shine: _shine),
+        ),
       ),
     ),
   );
 
+  /// Background colours of a card.
   List<Color> _colorsFor(Product p) {
     final c = palette(context);
     if (!isDark(context)) {
@@ -297,6 +317,8 @@ class _DealStackState extends State<DealStack>
           ];
   }
 }
+
+/// One deal card.
 class _DealCard extends StatelessWidget {
   final Product p;
   final List<Color> colors;
@@ -337,30 +359,11 @@ class _DealCard extends StatelessWidget {
             ? [
                 BoxShadow(
                   color: pal.green.withValues(alpha: 0.14),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ]
-            : isFront
-            ? [
-                BoxShadow(
-                  color: neonCyan.withValues(alpha: 0.28),
-                  blurRadius: 18,
-                  spreadRadius: 0.5,
-                ),
-                BoxShadow(
-                  color: neonBlue.withValues(alpha: 0.36),
-                  blurRadius: 28,
-                  offset: const Offset(0, 10),
-                ),
-              ]
-            : [
-                BoxShadow(
-                  color: neonBlue.withValues(alpha: 0.16),
-                  blurRadius: 12,
+                  blurRadius: 8,
                   offset: const Offset(0, 4),
                 ),
-              ],
+              ]
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,14 +379,6 @@ class _DealCard extends StatelessWidget {
                     color: fg,
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
-                    shadows: light
-                        ? null
-                        : [
-                            Shadow(
-                              color: neonCyan.withValues(alpha: 0.45),
-                              blurRadius: 8,
-                            ),
-                          ],
                   ),
                 ),
               ),
@@ -441,14 +436,6 @@ class _DealCard extends StatelessWidget {
                           fontWeight: FontWeight.w700,
                           fontFamily: v.gaming ? 'monospace' : null,
                           fontFeatures: const [FontFeature.tabularFigures()],
-                          shadows: light
-                              ? null
-                              : [
-                                  Shadow(
-                                    color: neonCyan.withValues(alpha: 0.55),
-                                    blurRadius: 12,
-                                  ),
-                                ],
                         ),
                       ),
                     ),
@@ -497,7 +484,8 @@ class _DealCard extends StatelessWidget {
     );
   }
 }
-/// Quick-action buttons with Kali Neon Blue & Cyan glow matching the deal deck.
+
+/// Quick-action buttons in the colours of the deal deck.
 class QuickActions extends StatelessWidget {
   final List<(IconData, String, VoidCallback)> actions;
   const QuickActions({super.key, required this.actions});
@@ -506,7 +494,10 @@ class QuickActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = palette(context);
     final light = !isDark(context);
-    final neonCyan = p.green, neonBlue = p.lavender; // accent-driven, see _DealCard
+    final neonCyan = p.green; // accent-driven, see _DealCard
+    // Sideways: each action is a wide pill, icon beside its label.
+    final wide = isLandscape(context);
+    final tile = wide ? 40.0 : 56.0;
 
     return Row(
       children: [
@@ -515,11 +506,14 @@ class QuickActions extends StatelessWidget {
             child: BouncyTap(
               scale: 0.96,
               onTap: actions[i].$3,
-              child: Column(
+              child: Flex(
+                direction: wide ? Axis.horizontal : Axis.vertical,
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Container(
-                    width: 56,
-                    height: 56,
+                    width: tile,
+                    height: tile,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(
                         vibe(context).radius(16),
@@ -545,43 +539,26 @@ class QuickActions extends StatelessWidget {
                             ? p.green.withValues(alpha: 0.30)
                             : neonCyan.withValues(alpha: 0.55),
                       ),
-                      boxShadow: light
-                          ? null
-                          : [
-                              BoxShadow(
-                                color: neonCyan.withValues(alpha: 0.18),
-                                blurRadius: 12,
-                              ),
-                              BoxShadow(
-                                color: neonBlue.withValues(alpha: 0.24),
-                                blurRadius: 18,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
                     ),
                     child: Icon(
                       actions[i].$1,
-                      size: 24,
+                      size: wide ? 20 : 24,
                       color: light ? p.green : neonCyan,
-                      shadows: light
-                          ? null
-                          : [
-                              Shadow(
-                                color: neonCyan.withValues(alpha: 0.65),
-                                blurRadius: 10,
-                              ),
-                            ],
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    actions[i].$2,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.text,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                  const SizedBox(height: 8, width: 8),
+                  Flexible(
+                    // Flex only sideways; upright the column has no height limit.
+                    flex: wide ? 1 : 0,
+                    child: Text(
+                      actions[i].$2,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.text,
+                        fontSize: wide ? 13 : 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -597,7 +574,10 @@ class QuickActions extends StatelessWidget {
 /// stores are being asked, so motion always means "fetching now".
 class LiveDot extends StatefulWidget {
   final bool live;
-  const LiveDot({super.key, required this.live});
+
+  /// Amber and still: the prices on screen are saved ones (Demo Snapshot Mode).
+  final bool saved;
+  const LiveDot({super.key, required this.live, this.saved = false});
 
   @override
   State<LiveDot> createState() => _LiveDotState();
@@ -609,21 +589,27 @@ class _LiveDotState extends State<LiveDot> with SingleTickerProviderStateMixin {
     duration: const Duration(milliseconds: 900),
   );
 
+  bool _begun = false;
+
   @override
-  void initState() {
-    super.initState();
-    _sync();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_begun) _sync(null);
+    _begun = true;
   }
 
   @override
   void didUpdateWidget(LiveDot old) {
     super.didUpdateWidget(old);
-    _sync();
+    _sync(old);
   }
 
-  void _sync() {
-    if (widget.live && !_c.isAnimating) {
-      _c.repeat(reverse: true);
+  /// Starts or stops the pulse when "live" changes.
+  void _sync(LiveDot? old) {
+    if (widget.live && !(old?.live ?? false)) {
+      // A few pulses say "syncing", then it rests lit: a sync can run for
+      // minutes and an endless pulse redraws the screen the whole time.
+      loopWhile(context, _c, reverse: true, count: 6);
     } else if (!widget.live) {
       _c.animateTo(0, duration: const Duration(milliseconds: 200));
     }
@@ -637,19 +623,13 @@ class _LiveDotState extends State<LiveDot> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final c = palette(context).green;
+    final c = widget.saved ? const Color(0xFFE8A33D) : palette(context).green;
     return FadeTransition(
-      opacity: Tween(begin: 1.0, end: 0.35).animate(_c),
+      opacity: Tween<double>(begin: 1, end: 0.35).animate(_c),
       child: Container(
         width: 8,
         height: 8,
-        decoration: BoxDecoration(
-          color: c,
-          shape: BoxShape.circle,
-          boxShadow: isDark(context)
-              ? [BoxShadow(color: c.withValues(alpha: 0.8), blurRadius: 6)]
-              : null,
-        ),
+        decoration: BoxDecoration(color: c, shape: BoxShape.circle),
       ),
     );
   }

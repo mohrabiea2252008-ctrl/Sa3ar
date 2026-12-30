@@ -1,3 +1,6 @@
+// Part: #omar-and-jo
+// The Sources tab: every store, how many offers it gave, why it failed, and its
+// delivery fee. Users can add their own store here.
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show HapticFeedback;
 
@@ -12,6 +15,7 @@ import '../widgets/near_store.dart';
 import '../widgets/stat_card.dart';
 import '../widgets/toast.dart';
 
+/// The Sources tab: every store and how its last sync went.
 class SourcesScreen extends StatefulWidget {
   const SourcesScreen({super.key});
 
@@ -20,8 +24,10 @@ class SourcesScreen extends StatefulWidget {
 }
 
 class _SourcesScreenState extends State<SourcesScreen> {
+  /// Syncs every store now.
   Future<void> _refresh() => appState.refresh(force: true);
 
+  /// Asks for a name and a link, then adds the store.
   Future<void> _addStore() async {
     final r = await showDialog<(String, String)>(
       context: context,
@@ -40,6 +46,8 @@ class _SourcesScreenState extends State<SourcesScreen> {
     );
   }
 
+  /// Opens the menu of one store: edit its fees, or remove it if the user added
+  /// it.
   void _storeOptions(StoreSource s) {
     showModalBottomSheet<void>(
       context: context,
@@ -109,6 +117,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     );
   }
 
+  /// Lets the user type a store's real delivery fee.
   Future<void> _editFees(StoreSource s) async {
     final cur = appState.feesFor(s.name);
     final r = await showDialog<(double, double)>(
@@ -184,6 +193,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     });
   }
 
+  /// The three numbers at the top.
   Widget _stats() => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -281,6 +291,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   }
 }
 
+/// One store card.
 class _SourceCard extends StatelessWidget {
   final StoreSource store;
   final VoidCallback onOptions;
@@ -387,6 +398,7 @@ class _IssueBadge extends StatelessWidget {
   }
 }
 
+/// The box that asks for a new store.
 class _AddStoreDialog extends StatefulWidget {
   const _AddStoreDialog();
 
@@ -441,6 +453,7 @@ class _AddStoreDialogState extends State<_AddStoreDialog> {
   }
 }
 
+/// The box that asks for delivery fees.
 class _FeesDialog extends StatefulWidget {
   final double ship, freeOver;
   const _FeesDialog({required this.ship, required this.freeOver});

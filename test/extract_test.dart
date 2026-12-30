@@ -1,3 +1,4 @@
+// Part: #jo-only
 // Store page parsing on fixed HTML (no network).
 import 'dart:convert';
 
@@ -30,26 +31,27 @@ const _magentoCards = '''
 /// A Next.js page whose products only exist in the streamed React data, shaped like
 /// B.TECH's category pages (2026-12): `self.__next_f.push([1, "<id>:<json>\n"])`.
 String _nextPage(List<Map<String, dynamic>> items) {
-  final line = '9b:${jsonEncode([
-    r'$',
-    r'$L70',
-    null,
-    {
-      'state': {
-        'queries': [
-          {
-            'state': {
-              'data': {
-                'pages': [
-                  {'items': items},
-                ],
+  final line =
+      '9b:${jsonEncode([
+        r'$',
+        r'$L70',
+        null,
+        {
+          'state': {
+            'queries': [
+              {
+                'state': {
+                  'data': {
+                    'pages': [
+                      {'items': items},
+                    ],
+                  },
+                },
               },
-            },
+            ],
           },
-        ],
-      },
-    },
-  ])}\n';
+        },
+      ])}\n';
   return '<html><body><script>self.__next_f.push(${jsonEncode([1, line])})</script></body></html>';
 }
 
@@ -59,7 +61,8 @@ void main() {
       {
         'slug': 'msi-cyborg-15',
         'offer_id': 'o-1',
-        'name': 'MSI Cyborg 15 A13VF i7-13620H RTX 4060 16GB 512GB Gaming Laptop',
+        'name':
+            'MSI Cyborg 15 A13VF i7-13620H RTX 4060 16GB 512GB Gaming Laptop',
         'price': {'final_price': 45999, 'base_price': 52999},
         'is_in_stock': true,
       },
@@ -87,23 +90,35 @@ void main() {
     expect(r.firstWhere((l) => l.title.startsWith('Lenovo')).inStock, isFalse);
   });
 
-  test('JSON products without a link stay apart instead of sharing the page URL', () {
-    final html = _nextPage([
-      {'sku': 'A1', 'name': 'Kingston Fury Beast 16GB DDR5 5600 RAM', 'price': {'current': 2899}},
-      {'sku': 'B2', 'name': 'Corsair Vengeance 32GB DDR5 6000 RAM Kit', 'price': {'current': 6499}},
-    ]);
-    final r = smartExtract(
-      hp.parse(html),
-      pageUrl: 'https://example.com/ram',
-      feed: 'X',
-      store: 'X',
-      fallback: 'RAM',
-    );
-    expect(r.map((l) => l.url).toSet(), hasLength(2));
-  });
+  test(
+    'JSON products without a link stay apart instead of sharing the page URL',
+    () {
+      final html = _nextPage([
+        {
+          'sku': 'A1',
+          'name': 'Kingston Fury Beast 16GB DDR5 5600 RAM',
+          'price': {'current': 2899},
+        },
+        {
+          'sku': 'B2',
+          'name': 'Corsair Vengeance 32GB DDR5 6000 RAM Kit',
+          'price': {'current': 6499},
+        },
+      ]);
+      final r = smartExtract(
+        hp.parse(html),
+        pageUrl: 'https://example.com/ram',
+        feed: 'X',
+        store: 'X',
+        fallback: 'RAM',
+      );
+      expect(r.map((l) => l.url).toSet(), hasLength(2));
+    },
+  );
 
   test('a Tailwind line-through price is the old price, not a second product (Raya)', () {
-    String card(String slug, String name, String now, String was) => '''
+    String card(String slug, String name, String now, String was) =>
+        '''
 <div class="ProductCard"><a href="/en/$slug">
   <p class="ProductCard__Title">$name</p>
   <div class="ProductCard__Pricing">
@@ -133,28 +148,33 @@ void main() {
   });
 
   for (final link in [null, RegExp(r'\.html$')]) {
-    test('the sale price wins over "Save EGP" and the old price (2B, link=$link)', () {
-      final r = smartExtract(
-        hp.parse(_magentoCards),
-        pageUrl: 'https://2b.com.eg/en/computers/laptops.html',
-        feed: '2B',
-        store: '2B',
-        productLink: link,
-        fallback: 'Laptops',
-      );
-      final mac = r.firstWhere((l) => l.title.contains('MacBook'));
-      expect(mac.price, 58999);
-      expect(mac.oldPrice, 80899);
-      expect(r.firstWhere((l) => l.title.contains('Vivobook')).price, 27499);
-      // Each card links to its own product (the wishlist '#' link comes first).
-      expect(mac.url, 'https://2b.com.eg/en/macbook-neo.html');
-      expect(r.map((l) => l.url).toSet().length, r.length);
-    });
+    test(
+      'the sale price wins over "Save EGP" and the old price (2B, link=$link)',
+      () {
+        final r = smartExtract(
+          hp.parse(_magentoCards),
+          pageUrl: 'https://2b.com.eg/en/computers/laptops.html',
+          feed: '2B',
+          store: '2B',
+          productLink: link,
+          fallback: 'Laptops',
+        );
+        final mac = r.firstWhere((l) => l.title.contains('MacBook'));
+        expect(mac.price, 58999);
+        expect(mac.oldPrice, 80899);
+        expect(r.firstWhere((l) => l.title.contains('Vivobook')).price, 27499);
+        // Each card links to its own product (the wishlist '#' link comes first).
+        expect(mac.url, 'https://2b.com.eg/en/macbook-neo.html');
+        expect(r.map((l) => l.url).toSet().length, r.length);
+      },
+    );
   }
 
-  test('a product title never comes from CSS inside the card (El Araby, 2026-12)', () {
-    // Magento puts a <style> block inside the product link, before the image.
-    const html = '''
+  test(
+    'a product title never comes from CSS inside the card (El Araby, 2026-12)',
+    () {
+      // Magento puts a <style> block inside the product link, before the image.
+      const html = '''
 <ol>
   <li class="product-item">
     <a class="product-item-photo" href="/en/remote-control-tornado">
@@ -172,15 +192,16 @@ void main() {
     <span class="price">EGP 29,269</span>
   </li>
 </ol>''';
-    final r = smartExtract(
-      hp.parse(html),
-      pageUrl: 'https://www.elarabygroup.com/en/search/smart%20tv',
-      feed: 'El Araby',
-      store: 'El Araby',
-      fallback: 'TVs',
-    );
-    expect(r, isNotEmpty);
-    expect(r.where((l) => l.title.contains('{')), isEmpty);
-    expect(r.map((l) => l.title), contains('SHARP 4K Smart TV 65 Inch'));
-  });
+      final r = smartExtract(
+        hp.parse(html),
+        pageUrl: 'https://www.elarabygroup.com/en/search/smart%20tv',
+        feed: 'El Araby',
+        store: 'El Araby',
+        fallback: 'TVs',
+      );
+      expect(r, isNotEmpty);
+      expect(r.where((l) => l.title.contains('{')), isEmpty);
+      expect(r.map((l) => l.title), contains('SHARP 4K Smart TV 65 Inch'));
+    },
+  );
 }

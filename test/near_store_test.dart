@@ -1,3 +1,4 @@
+// Part: #jo-only
 import 'package:flutter_application_1/widgets/near_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -9,7 +10,10 @@ void main() {
 
   test('nearest area: Alexandria picks Smouha, Tahrir picks Bostan Mall', () {
     expect(nearestAreas(31.2001, 29.9187).first.$1.name, 'Smouha');
-    expect(nearestAreas(30.0444, 31.2357).first.$1.name, 'Bostan Mall, Downtown');
+    expect(
+      nearestAreas(30.0444, 31.2357).first.$1.name,
+      'Bostan Mall, Downtown',
+    );
     expect(nearestAreas(29.96, 31.25).first.$1.name, 'Maadi');
   });
 

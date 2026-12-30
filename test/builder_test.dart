@@ -1,3 +1,4 @@
+// Part: #jo-only
 import 'package:flutter_application_1/engine/builder.dart';
 import 'package:flutter_application_1/engine/core.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -270,18 +271,21 @@ void main() {
       expect(b[Slot.psu]!.name, contains('650W'));
     });
 
-    test('gaming builds skip workstation GPUs, unbranded and oversized PSUs', () {
-      // Each trap is the dearest option within its share, so the old picker took it.
-      final traps = [
-        ...catalog,
-        _p('NVIDIA Quadro M4000 8GB', 'GPU', [_o('Compumarts', 18000)]),
-        _p('Generic 650W Power Supply', 'PSU', [_o('Compumarts', 2990)]),
-        _p('Corsair 1800W 80+ Gold PSU', 'PSU', [_o('Sigma Computer', 2980)]),
-      ];
-      final b = autoBuild(traps, 50000, BuildUse.gaming);
-      expect(b[Slot.gpu]!.name, contains('RTX 4060'));
-      expect(b[Slot.psu]!.name, 'Cooler Master 650W Bronze PSU');
-    });
+    test(
+      'gaming builds skip workstation GPUs, unbranded and oversized PSUs',
+      () {
+        // Each trap is the dearest option within its share, so the old picker took it.
+        final traps = [
+          ...catalog,
+          _p('NVIDIA Quadro M4000 8GB', 'GPU', [_o('Compumarts', 18000)]),
+          _p('Generic 650W Power Supply', 'PSU', [_o('Compumarts', 2990)]),
+          _p('Corsair 1800W 80+ Gold PSU', 'PSU', [_o('Sigma Computer', 2980)]),
+        ];
+        final b = autoBuild(traps, 50000, BuildUse.gaming);
+        expect(b[Slot.gpu]!.name, contains('RTX 4060'));
+        expect(b[Slot.psu]!.name, 'Cooler Master 650W Bronze PSU');
+      },
+    );
 
     // Mirrors the reported bug: 50,000 EGP gave EGP 94,899 with only 5 of 8 parts.
     final big = [
@@ -392,5 +396,127 @@ void main() {
     expect(dealScore([100, 120, 120, 105]), DealScore.greatDeal);
     expect(dealScore([100, 110, 105, 107]), DealScore.fairPrice);
     expect(dealScore([100, 100, 100, 130]), DealScore.inflated);
+  });
+
+  group('RAM must match the board', () {
+    final am5 = _p('MSI B650 Tomahawk WiFi', 'Motherboard', [
+      _o('Sigma Computer', 9000),
+    ]);
+    final am4 = _p('Gigabyte B550M DS3H', 'Motherboard', [
+      _o('Sigma Computer', 4000),
+    ]);
+    List<String> codes(Map<Slot, Product> b) => [
+      for (final c in checkBuild(b))
+        if (c.level == CheckLevel.error) c.key,
+    ];
+
+    test('DDR3 on a DDR5 or DDR4 board is an error', () {
+      final ddr3 = _p('Kingston 8GB DDR3 1600MHz Desktop RAM', 'RAM', [
+        _o('Sigma Computer', 600),
+      ]);
+      expect(specOf(Slot.ram, ddr3).ddr, 3);
+      expect(
+        codes({Slot.motherboard: am5, Slot.ram: ddr3}),
+        contains('chk_ddr_bad'),
+      );
+      expect(
+        codes({Slot.motherboard: am4, Slot.ram: ddr3}),
+        contains('chk_ddr_bad'),
+      );
+      final ddr3l = _p('Crucial 4GB DDR3L 1600', 'RAM', [
+        _o('Sigma Computer', 400),
+      ]);
+      expect(specOf(Slot.ram, ddr3l).ddr, 3);
+    });
+
+    test('laptop RAM never fits a desktop board, whatever its DDR', () {
+      for (final name in [
+        'Kingston 16GB DDR5 4800 SODIMM Laptop Memory',
+        'Crucial 8GB DDR4 3200 SO-DIMM',
+        'Samsung 16GB DDR5 Laptop RAM',
+      ]) {
+        final r = _p(name, 'RAM', [_o('Sigma Computer', 2000)]);
+        expect(
+          codes({Slot.motherboard: am5, Slot.ram: r}),
+          contains('chk_ram_laptop'),
+          reason: name,
+        );
+      }
+    });
+
+    test('a RAM title with no DDR type warns instead of passing silently', () {
+      final r = _p('Corsair Vengeance 16GB 3200MHz', 'RAM', [
+        _o('Sigma Computer', 2000),
+      ]);
+      final keys = [
+        for (final c in checkBuild({Slot.motherboard: am4, Slot.ram: r})) c.key,
+      ];
+      expect(keys, contains('chk_ddr_unknown'));
+    });
+
+    test('auto-build never picks DDR3, laptop or unknown RAM', () {
+      final catalog = [
+        _p('AMD Ryzen 5 7600', 'CPU', [_o('Sigma Computer', 9000)]),
+        am5,
+        _p('Kingston 16GB DDR3 1600', 'RAM', [_o('Sigma Computer', 300)]),
+        _p('Kingston 16GB DDR5 5600 SODIMM', 'RAM', [
+          _o('Sigma Computer', 400),
+        ]),
+        _p('Generic 16GB RAM', 'RAM', [_o('Sigma Computer', 200)]),
+        _p('Kingston Fury Beast 16GB DDR5 5600', 'RAM', [
+          _o('Sigma Computer', 3000),
+        ]),
+        _p('Samsung 990 EVO 1TB NVMe SSD', 'Storage', [
+          _o('Sigma Computer', 4000),
+        ]),
+        _p('Cooler Master MWE 650W Bronze PSU', 'PSU', [
+          _o('Sigma Computer', 3000),
+        ]),
+        _p('ASUS Dual RTX 4060 8GB', 'GPU', [_o('Sigma Computer', 16000)]),
+        _p('Cooler Master MasterBox Q300L Case', 'Case', [
+          _o('Sigma Computer', 2000),
+        ]),
+      ];
+      final b = autoBuild(catalog, 80000, BuildUse.gaming);
+      expect(b[Slot.ram]?.name, 'Kingston Fury Beast 16GB DDR5 5600');
+    });
+  });
+
+  test('laptops and office PCs never land in a PC part slot', () {
+    const cases = {
+      'Laptops': [
+        'Lenovo IdeaPad Slim 3 15IAN8 Intel Core i3-N305 8GB DDR5 256GB SSD',
+        'HP 15-fd0011ne Intel Core i5-1335U 8GB RAM 512GB SSD 15.6 inch',
+        'Dell Vostro 3520 i7-1255U 16GB 512GB',
+        'MSI Thin GF63 12UC i7-12650H RTX 3050 8GB 512GB SSD',
+        'Acer Nitro V 15 ANV15-51 Core i5-13420H RTX 4050 16GB DDR5',
+        'MSI Katana 15 B13VFK i7-13620H RTX 4060',
+        'HP Victus 16 Ryzen 7 7840HS RTX 4060',
+        'ASUS ROG Strix G16 G614JV i7 RTX 4060',
+        'ASUS ROG Strix SCAR 18 RTX 4090',
+        'Apple MacBook Air M2 8GB 256GB',
+      ],
+      'Prebuilt PCs': ['Dell OptiPlex 7090 Tower i7-10700 16GB'],
+      'Monitors': ['Acer Nitro VG240Y 24 inch 165Hz Gaming Monitor'],
+      'RAM': [
+        'Acer Predator Vesta II 32GB (2x16GB) DDR5 6000 RGB',
+        'Kingston FURY Impact 16GB DDR5 4800MHz SODIMM',
+      ],
+      'CPU': [
+        'AMD Ryzen 5 5600G Processor',
+        'Intel Core i7-14700K Desktop Processor',
+        'Intel Core i5-11400F',
+      ],
+      'GPU': [
+        'MSI GeForce RTX 4060 VENTUS 2X 8G OC',
+        'ASUS ROG Strix GeForce RTX 4070 Super',
+      ],
+      'Motherboard': ['GIGABYTE B650 AORUS ELITE AX'],
+    };
+    cases.forEach((want, titles) {
+      for (final t in titles) {
+        expect(Classifier.category(t), want, reason: t);
+      }
+    });
   });
 }

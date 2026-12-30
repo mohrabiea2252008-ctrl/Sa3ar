@@ -1,3 +1,5 @@
+// Part: #jo-only
+// The opening animation and its sound.
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -9,6 +11,8 @@ import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
 
+/// The opening animation. Shows [child] when it ends.
+/// Find: #animation #jo-only
 class PortalReveal extends StatefulWidget {
   final Widget child;
   const PortalReveal({super.key, required this.child});
@@ -36,18 +40,21 @@ class _PortalRevealState extends State<PortalReveal>
     _ctrl.forward();
   }
 
+  /// Plays the opening sound.
   Future<void> _playTudum() async {
     try {
       final file = File('${Directory.systemTemp.path}/sa3ar_tudum.wav');
       if (!await file.exists()) {
         await file.writeAsBytes(_synthesizeTudumWav(), flush: true);
       }
-      _player = AudioPlayer();
-      await _player!.setReleaseMode(ReleaseMode.stop);
-      await _player!.play(DeviceFileSource(file.path), volume: 1.0);
+      if (!mounted) return; // left the screen while the sound was being made
+      final player = _player = AudioPlayer();
+      await player.setReleaseMode(ReleaseMode.stop);
+      await player.play(DeviceFileSource(file.path), volume: 1.0);
     } catch (_) {}
   }
 
+  /// Makes the opening sound from maths, so no audio file is needed.
   Uint8List _synthesizeTudumWav() {
     const sampleRate = 44100;
     const durationSec = 2.0;
@@ -56,11 +63,12 @@ class _PortalRevealState extends State<PortalReveal>
 
     for (var i = 0; i < totalSamples; i++) {
       final t = i / sampleRate;
-      double sample = 0.0;
+      var sample = 0.toDouble(); // stays a double under lint auto-fixes
 
       if (t < 0.35) {
         final env = math.sin((t / 0.35) * math.pi) * math.exp(-t * 5.5);
-        sample += env *
+        sample +=
+            env *
             (0.65 * math.sin(2 * math.pi * 65.4 * t) +
                 0.35 * math.sin(2 * math.pi * 130.8 * t));
       }
@@ -69,7 +77,8 @@ class _PortalRevealState extends State<PortalReveal>
         final dt = t - 0.25;
         final attack = (dt / 0.035).clamp(0.0, 1.0);
         final env = attack * math.exp(-dt * 2.0);
-        sample += env *
+        sample +=
+            env *
             (0.50 * math.sin(2 * math.pi * 65.4 * dt) +
                 0.35 * math.sin(2 * math.pi * 98.0 * dt) +
                 0.30 * math.sin(2 * math.pi * 196.0 * dt) +
@@ -108,17 +117,26 @@ class _PortalRevealState extends State<PortalReveal>
     _ctrl.dispose();
     super.dispose();
   }
+
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
+    final still = MediaQuery.disableAnimationsOf(context);
     final p = palette(context);
 
     return AnimatedBuilder(
       animation: _ctrl,
       child: widget.child,
       builder: (context, child) {
-        final t = _ctrl.value;
-        if (t >= 1.0) return child!;
+        // The app always sits at the same place in the tree. Handing back the bare child
+        // at the end built the whole screen a second time: a stutter, and two fingerprint
+        // prompts on the lock screen.
+        final t = still ? 1.0 : _ctrl.value;
+        if (t >= 1.0) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [Transform.scale(scale: 1, child: child)],
+          );
+        }
 
         // 1. رسم الليزر لتنين Kali Linux (0.0 -> 0.34)
         final dragonTrace = const Interval(
@@ -149,22 +167,16 @@ class _PortalRevealState extends State<PortalReveal>
         ).transform(t);
 
         // 5. انكشاف التطبيق (0.80 -> 1.0)
-        final revealAlpha = 1.0 -
-            const Interval(
-              0.80,
-              1.0,
-              curve: Curves.easeOutQuart,
-            ).transform(t);
+        final revealAlpha =
+            1.0 -
+            const Interval(0.80, 1.0, curve: Curves.easeOutQuart).transform(t);
 
         final appScale = 0.94 + (0.06 * (1.0 - revealAlpha));
 
         return Stack(
           fit: StackFit.expand,
           children: [
-            Transform.scale(
-              scale: appScale,
-              child: child,
-            ),
+            Transform.scale(scale: appScale, child: child),
             if (revealAlpha > 0.005)
               IgnorePointer(
                 child: Opacity(
@@ -189,6 +201,8 @@ class _PortalRevealState extends State<PortalReveal>
     );
   }
 }
+
+/// Draws the opening animation.
 class _KaliNetflixMixPainter extends CustomPainter {
   final double trace;
   final double fill;
@@ -350,20 +364,85 @@ class _KaliNetflixMixPainter extends CustomPainter {
     final oy = -h / 2;
     return Path()
       ..moveTo(ox + w * 0.78, oy + h * 0.16)
-      ..quadraticBezierTo(ox + w * 0.64, oy + h * 0.08, ox + w * 0.44, oy + h * 0.11)
-      ..quadraticBezierTo(ox + w * 0.22, oy + h * 0.15, ox + w * 0.18, oy + h * 0.32)
-      ..quadraticBezierTo(ox + w * 0.15, oy + h * 0.47, ox + w * 0.46, oy + h * 0.52)
+      ..quadraticBezierTo(
+        ox + w * 0.64,
+        oy + h * 0.08,
+        ox + w * 0.44,
+        oy + h * 0.11,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.22,
+        oy + h * 0.15,
+        ox + w * 0.18,
+        oy + h * 0.32,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.15,
+        oy + h * 0.47,
+        ox + w * 0.46,
+        oy + h * 0.52,
+      )
       ..lineTo(ox + w * 0.34, oy + h * 0.40)
-      ..quadraticBezierTo(ox + w * 0.58, oy + h * 0.44, ox + w * 0.76, oy + h * 0.55)
-      ..quadraticBezierTo(ox + w * 0.88, oy + h * 0.66, ox + w * 0.76, oy + h * 0.81)
-      ..quadraticBezierTo(ox + w * 0.60, oy + h * 0.93, ox + w * 0.28, oy + h * 0.88)
-      ..quadraticBezierTo(ox + w * 0.12, oy + h * 0.84, ox + w * 0.16, oy + h * 0.72)
-      ..quadraticBezierTo(ox + w * 0.24, oy + h * 0.81, ox + w * 0.52, oy + h * 0.80)
-      ..quadraticBezierTo(ox + w * 0.72, oy + h * 0.78, ox + w * 0.68, oy + h * 0.66)
-      ..quadraticBezierTo(ox + w * 0.64, oy + h * 0.57, ox + w * 0.38, oy + h * 0.54)
-      ..quadraticBezierTo(ox + w * 0.10, oy + h * 0.49, ox + w * 0.12, oy + h * 0.30)
-      ..quadraticBezierTo(ox + w * 0.14, oy + h * 0.10, ox + w * 0.48, oy + h * 0.07)
-      ..quadraticBezierTo(ox + w * 0.68, oy + h * 0.06, ox + w * 0.84, oy + h * 0.14)
+      ..quadraticBezierTo(
+        ox + w * 0.58,
+        oy + h * 0.44,
+        ox + w * 0.76,
+        oy + h * 0.55,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.88,
+        oy + h * 0.66,
+        ox + w * 0.76,
+        oy + h * 0.81,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.60,
+        oy + h * 0.93,
+        ox + w * 0.28,
+        oy + h * 0.88,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.12,
+        oy + h * 0.84,
+        ox + w * 0.16,
+        oy + h * 0.72,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.24,
+        oy + h * 0.81,
+        ox + w * 0.52,
+        oy + h * 0.80,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.72,
+        oy + h * 0.78,
+        ox + w * 0.68,
+        oy + h * 0.66,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.64,
+        oy + h * 0.57,
+        ox + w * 0.38,
+        oy + h * 0.54,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.10,
+        oy + h * 0.49,
+        ox + w * 0.12,
+        oy + h * 0.30,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.14,
+        oy + h * 0.10,
+        ox + w * 0.48,
+        oy + h * 0.07,
+      )
+      ..quadraticBezierTo(
+        ox + w * 0.68,
+        oy + h * 0.06,
+        ox + w * 0.84,
+        oy + h * 0.14,
+      )
       ..lineTo(ox + w * 0.72, oy + h * 0.19)
       ..close();
   }

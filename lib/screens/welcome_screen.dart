@@ -1,3 +1,4 @@
+// Part: #omar-and-jo
 // First screen: split hero (compact 3D iPhone on the left + animated Kali-style
 // dragon 'S' emblem with laser trace & spectrum glow on the right).
 import 'dart:async';
@@ -26,6 +27,7 @@ import 'login_screen.dart';
 import 'phone_login_screen.dart';
 import '../widgets/ambient.dart';
 
+/// The first page: the 3D phone and the ways to get in.
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
@@ -49,22 +51,30 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     });
   }
 
+  /// Opens Home and forgets this page, so Back does not return to it.
   void _go() =>
       Navigator.of(context).pushNamedAndRemoveUntil('/home', (_) => false);
 
+  /// BROWSE AS GUEST. No account: everything stays on the phone.
+  /// Find: #guest-mode #omar-and-jo
   void _guest() {
     rememberSignIn(SignInMethod.guest);
     appState.signIn();
     _go();
   }
 
+  /// CONTINUE WITH EMAIL. Opens the email and password page (`login_screen.dart`).
   void _email() =>
       Navigator.of(context)
           .push(MaterialPageRoute<void>(builder: (_) => const LoginScreen()));
 
+  /// CONTINUE WITH PHONE. Opens the SMS page (`phone_login_screen.dart`).
   void _phone() => Navigator.of(context)
       .push(MaterialPageRoute<void>(builder: (_) => const PhoneLoginScreen()));
 
+  /// CONTINUE WITH GOOGLE. [signInGoogle] in `core/cloud.dart` does the work; this shows the
+  /// spinner, opens Home when it worked and shows the reason when it did not.
+  /// Find: #google-login #omar-and-jo
   Future<void> _google() async {
     setState(() => _googleBusy = true);
     try {
@@ -443,6 +453,7 @@ class _LinuxPrismEmblemState extends State<_LinuxPrismEmblem>
   }
 }
 
+/// Draws the S logo.
 class _ArchPrismPainter extends CustomPainter {
   final double intro;
   final double phase;
@@ -561,6 +572,7 @@ class _ArchPrismPainter extends CustomPainter {
       old.secondary != secondary;
 }
 
+/// One small feature label.
 class _Feature extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -624,6 +636,7 @@ class _Feature extends StatelessWidget {
   }
 }
 
+/// The dot beside "Live prices".
 class _LiveDot extends StatefulWidget {
   const _LiveDot();
   @override
@@ -659,6 +672,7 @@ class _LiveDotState extends State<_LiveDot>
   );
 }
 
+/// The little app shown on the 3D phone, with real prices.
 class _MiniApp extends StatefulWidget {
   const _MiniApp();
   @override

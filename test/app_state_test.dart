@@ -1,3 +1,4 @@
+// Part: #jo-only
 // Checks the adapter between the live engine and the UI models (no network, no Firebase).
 import 'package:flutter_application_1/core/app_state.dart';
 import 'package:flutter_application_1/data/models.dart';

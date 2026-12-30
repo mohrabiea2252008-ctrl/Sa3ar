@@ -1,3 +1,4 @@
+// Part: #jo-only
 // Layout checks on a small phone (no network): any RenderFlex overflow fails the test.
 import 'package:flutter/material.dart';
 import 'package:flutter_application_1/core/app_state.dart';
@@ -63,6 +64,35 @@ void main() {
     expect(q.dealPct, 5);
   });
 
+  testWidgets('product page: two columns sideways, one column upright', (
+    tester,
+  ) async {
+    final p = appState.products.firstWhere((e) => e.offers > 1);
+    Finder trackInBottomBar() => find.descendant(
+      of: find.byType(SafeArea),
+      matching: find.text('Track price'),
+    );
+
+    // Upright: Track price is pinned in the bottom bar, one scrolling column.
+    await _pump(tester, ProductScreen(product: p), const Size(400, 860));
+    expect(find.text('Track price'), findsOneWidget);
+    expect(find.byType(CustomScrollView), findsOneWidget);
+    final upright = tester.getTopLeft(find.text('Track price'));
+    expect(upright.dy, greaterThan(700));
+
+    // Sideways: Track price moves up into the left column beside the stores.
+    await _pump(tester, ProductScreen(product: p), const Size(900, 420));
+    expect(trackInBottomBar(), findsOneWidget);
+    final side = tester.getTopLeft(find.text('Track price'));
+    expect(side.dx, lessThan(900 * 0.36));
+    expect(find.text('Pay with'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Pay with')).dx,
+      greaterThan(900 * 0.36),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('tapping a product opens the native detail page (small phone)', (
     tester,
   ) async {
@@ -87,7 +117,10 @@ void main() {
       300,
       scrollable: detail,
     );
-    await tester.drag(detail, const Offset(0, -300)); // the offers sit below the header
+    await tester.drag(
+      detail,
+      const Offset(0, -300),
+    ); // the offers sit below the header
     await tester.pumpAndSettle();
     expect(find.byType(OfferCard, skipOffstage: false), findsWidgets);
   });
@@ -144,6 +177,27 @@ void main() {
     },
   );
 
+  testWidgets(
+    'welcome screen changes its buttons when the phone turns sideways',
+    (tester) async {
+      // Portrait: full labels, feature chips with text.
+      await _pump(tester, const WelcomeScreen(), const Size(400, 860));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Continue with email'), findsOneWidget);
+      expect(find.text('Scan to compare'), findsOneWidget);
+
+      // Landscape phone: short labels, features become round icons.
+      await _pump(tester, const WelcomeScreen(), const Size(860, 400));
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('Email'), findsOneWidget);
+      expect(find.text('Continue with email'), findsNothing);
+      expect(find.text('Scan to compare'), findsNothing);
+      expect(find.byTooltip('Scan to compare'), findsOneWidget);
+      expect(find.text('Browse as guest'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('home/search screen renders on a small phone', (tester) async {
     await _pump(tester, SearchScreen(onSeeAll: () {}), const Size(320, 568));
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -1100));
@@ -167,9 +221,9 @@ void main() {
   ) async {
     await _pump(tester, const BuilderScreen(), const Size(320, 568));
     expect(find.text('PC builder'), findsOneWidget);
-    await tester.ensureVisible(find.text('Generate build'));
+    await tester.ensureVisible(find.text('Auto-fill best build'));
     await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(find.text('Generate build'));
+    await tester.tap(find.text('Auto-fill best build'));
     await tester.pump(const Duration(seconds: 1));
     expect(buildState.parts, isNotEmpty); // demo catalog has GPUs, CPUs and RAM
     await tester.scrollUntilVisible(
@@ -177,7 +231,7 @@ void main() {
       300,
       scrollable: find
           .descendant(
-            of: find.byType(CustomScrollView),
+            of: find.byType(BuilderScreen),
             matching: find.byType(Scrollable),
           )
           .first,

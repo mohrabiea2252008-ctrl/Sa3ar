@@ -1,3 +1,4 @@
+// Part: #jo-only
 // Automated checks. Run with:  flutter test
 import 'package:flutter_application_1/engine/core.dart';
 import 'package:flutter_application_1/engine/live.dart';
@@ -11,6 +12,7 @@ import 'package:html/parser.dart' as hp;
 
 Product byId(String id) => buildCatalog().firstWhere((p) => p.id == id);
 
+// Find: #unit-test #jo-only
 void main() {
   test('final price formula = base + fee + shipping - promo', () {
     final amazon = byId('ps5').offers.firstWhere((o) => o.store == 'Amazon EG');

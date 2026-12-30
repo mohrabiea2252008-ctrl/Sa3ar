@@ -1,6 +1,12 @@
+// Part: #jo-only
+// Colours, corners, fonts and button looks for light and dark, plus the accent
+// colour and the Formal / Playful / Gaming styles.
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../widgets/press_feel.dart' show withFeel;
+
+/// Every colour of one theme. Read it with [palette].
 class AppPalette {
   final Color bg;
   final Color card;
@@ -34,6 +40,7 @@ class AppPalette {
 // deep accent for filled buttons, `deep` a darker step of the same hue for card
 // gradients, `lavender` a neighbouring hue (+24°, Omar's neon two-tone: a second
 // chart series, tags, the space scene and the intro).
+/// A colour from hue, saturation and lightness.
 Color _hsl(double h, double s, double l) =>
     HSLColor.fromAHSL(1, h % 360, s, l).toColor();
 
@@ -62,6 +69,7 @@ Color onWhite(double h, double s, double l) {
 /// (near-black) in light mode and pure white in dark mode.
 const kWhiteAccent = -1.0;
 
+/// The light colours for accent hue [h]. Below 0 means the white accent.
 AppPalette lightPaletteFor(double h) {
   final c = h < 0 ? 0.0 : 1.0; // White accent: same lightness ramp, zero chroma
   return AppPalette(
@@ -80,6 +88,8 @@ AppPalette lightPaletteFor(double h) {
 }
 
 // Omar's neon look: deep navy-black surfaces, saturated accent.
+/// The dark colours made from an accent colour.
+/// Find: #dark-mode #jo-only
 AppPalette darkPaletteFor(double h) => AppPalette(
   bg: const Color(0xFF050811),
   card: const Color(0xFF0C1222),
@@ -98,14 +108,18 @@ AppPalette darkPaletteFor(double h) => AppPalette(
 /// copy decisions; widgets read them with [vibe] and never branch on taste.
 enum Vibe { formal, playful, gaming }
 
+/// The chosen style: Formal, Playful or Gaming.
 final appVibe = ValueNotifier<Vibe>(Vibe.formal);
 
+/// How the chosen style (Formal, Playful, Gaming) changes corners and motion.
 @immutable
 class VibeStyle extends ThemeExtension<VibeStyle> {
   final Vibe vibe;
   const VibeStyle(this.vibe);
 
+  /// True in the Gaming style.
   bool get gaming => vibe == Vibe.gaming;
+  /// True in the Playful style.
   bool get playful => vibe == Vibe.playful;
 
   /// Corner radius for a surface that is [r] in the formal style.
@@ -122,6 +136,7 @@ class VibeStyle extends ThemeExtension<VibeStyle> {
     Vibe.gaming => Curves.easeOutQuart, // fast in, hard stop
   };
 
+  /// An animation time: a little longer in Playful, shorter in Gaming.
   Duration ms(int base) => Duration(
     milliseconds: switch (vibe) {
       Vibe.formal => base,
@@ -173,6 +188,7 @@ const kSheetMotion = AnimationStyle(
   reverseDuration: Duration(milliseconds: 180),
 );
 
+/// The style in use on this screen.
 VibeStyle vibe(BuildContext c) =>
     Theme.of(c).extension<VibeStyle>() ?? const VibeStyle(Vibe.formal);
 
@@ -180,6 +196,7 @@ VibeStyle vibe(BuildContext c) =>
 final appAccentHue = ValueNotifier<double>(198)..addListener(_applyHue);
 AppPalette lightPalette = lightPaletteFor(198),
     darkPalette = darkPaletteFor(198);
+/// Rebuilds both palettes when the accent changes.
 void _applyHue() {
   lightPalette = lightPaletteFor(appAccentHue.value);
   darkPalette = darkPaletteFor(appAccentHue.value);
@@ -191,10 +208,13 @@ const kMint = Color(0xFF00D4FF);
 /// [kMint] as text: on light surfaces it is ~1.6:1, so light mode uses the accent.
 Color mintText(BuildContext c) => isDark(c) ? kMint : palette(c).green;
 
+/// True when the screen is dark.
 bool isDark(BuildContext c) => Theme.of(c).brightness == Brightness.dark;
 
+/// The colours to draw with here.
 AppPalette palette(BuildContext c) => isDark(c) ? darkPalette : lightPalette;
 
+/// The look every card shares.
 BoxDecoration cardDecoration(BuildContext c, {double r = 20}) => BoxDecoration(
   // Translucent in dark mode so the aurora glows through, like frosted glass.
   color: isDark(c) ? palette(c).card.withValues(alpha: 0.78) : palette(c).card,
@@ -205,27 +225,28 @@ BoxDecoration cardDecoration(BuildContext c, {double r = 20}) => BoxDecoration(
       ? Border.all(color: palette(c).green.withValues(alpha: 0.12))
       : null,
   borderRadius: BorderRadius.circular(vibe(c).radius(r)),
+  // Dark cards have their edge; light ones one small shadow. Dozens of cards are on
+  // screen while a list moves, and a wide blur on each is what made it stutter.
   boxShadow: isDark(c)
-      ? [
+      ? null
+      : const [
           BoxShadow(
-            color: palette(c).green.withValues(alpha: 0.04),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ]
-      : [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.06),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+            color: Color(0x14000000),
+            blurRadius: 4,
+            offset: Offset(0, 1),
           ),
         ],
 );
 
+/// Builds the Flutter theme from our palettes.
+/// Find: #dark-mode #jo-only
 class AppTheme {
+  /// The light theme.
   static ThemeData light() => _build(Brightness.light, lightPalette);
+  /// The dark theme.
   static ThemeData dark() => _build(Brightness.dark, darkPalette);
 
+  /// Shared recipe for both themes.
   static ThemeData _build(Brightness b, AppPalette p) {
     final base = ThemeData(
       useMaterial3: true,
@@ -247,12 +268,17 @@ class AppTheme {
     // Text/outlined buttons use the accent as text. On dark, `primary` is the fill
     // shade (`chip`, ~4.2:1 on the navy bg); the bright accent passes 4.5:1.
     return base.copyWith(
+      // Every button presses, lights up and ticks the same way (press_feel.dart).
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(foregroundColor: p.green),
+        style: withFeel(TextButton.styleFrom(foregroundColor: p.green)),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(foregroundColor: p.green),
+        style: withFeel(OutlinedButton.styleFrom(foregroundColor: p.green)),
       ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: withFeel(null, primary: true),
+      ),
+      iconButtonTheme: IconButtonThemeData(style: withFeel(null)),
       textTheme: base.textTheme.apply(
         fontFamily: GoogleFonts.cairo().fontFamily,
         bodyColor: p.text,
