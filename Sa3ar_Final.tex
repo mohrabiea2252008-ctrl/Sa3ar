@@ -1,0 +1,735 @@
+% !TeX program = xelatex
+% Sa3ar -- Phase 2: Plan and execute.  Compile with XeLaTeX (on Overleaf: Menu > Compiler > XeLaTeX).
+\documentclass[10pt]{article}
+\usepackage[a4paper,left=14mm,right=14mm,top=12mm,bottom=8mm]{geometry}
+\usepackage{fontspec,xcolor,tikz,array,tabularx,longtable,booktabs,colortbl,enumitem,ragged2e}
+\usepackage[hidelinks]{hyperref}
+\usetikzlibrary{patterns,arrows.meta}
+
+% ---------- Fonts: IBM Plex as in the original, with fallbacks ----------
+\IfFontExistsTF{IBMPlexSans-Regular.otf}
+ {\setmainfont{IBMPlexSans-Regular.otf}[BoldFont=IBMPlexSans-SemiBold.otf,ItalicFont=IBMPlexSans-Italic.otf]}
+ {\setmainfont{TeX Gyre Heros}}
+\IfFontExistsTF{IBMPlexMono-Regular.otf}
+ {\newfontfamily\mono{IBMPlexMono-Regular.otf}[BoldFont=IBMPlexMono-Medium.otf]}
+ {\newfontfamily\mono{Latin Modern Mono}}
+\IfFontExistsTF{IBMPlexSansArabic-Medium.otf}
+ {\newfontfamily\arabicfont{IBMPlexSansArabic-Medium.otf}[Script=Arabic]}
+ {\IfFontExistsTF{Amiri-Regular.ttf}
+   {\newfontfamily\arabicfont{Amiri-Regular.ttf}[Script=Arabic]}
+   {\newfontfamily\arabicfont{FreeSerif}[Script=Arabic]}}
+\newcommand{\saar}{{\arabicfont\color{verm}سعر}}
+
+% ---------- Colours ----------
+\definecolor{ink}{HTML}{1C1B19}
+\definecolor{grey}{HTML}{5F5D58}
+\definecolor{soft}{HTML}{8E8B84}
+\definecolor{rule}{HTML}{E2E0DA}
+\definecolor{panel}{HTML}{F4F3EE}
+\definecolor{verm}{HTML}{B23F2A}
+\definecolor{teal}{HTML}{2A5A60}
+\definecolor{plan}{HTML}{C9C4BB}
+\definecolor{good}{HTML}{3F7A55}
+\color{ink}
+\arrayrulecolor{rule}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{1.35}
+\pagestyle{empty}
+\setlist[itemize]{leftmargin=1.2em,itemsep=1pt,topsep=2pt,parsep=0pt}
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+\newcolumntype{R}[1]{>{\RaggedLeft\arraybackslash}p{#1}}
+
+% ---------- Page size switching (portrait / landscape) ----------
+\makeatletter
+\newcommand{\setpaper}[2]{%
+  \clearpage
+  \global\paperwidth=#1 \global\paperheight=#2
+  \global\pdfpagewidth=#1 \global\pdfpageheight=#2
+  \global\textwidth=\dimexpr#1-28mm\relax
+  \global\textheight=\dimexpr#2-20mm\relax
+  \global\hsize=\textwidth \global\columnwidth=\textwidth \global\linewidth=\textwidth
+  \global\vsize=\textheight \global\@colht=\textheight \global\@colroom=\textheight}
+\makeatother
+\newcommand{\portrait}{\setpaper{210mm}{297mm}}
+\newcommand{\landscapepage}{\setpaper{297mm}{210mm}}
+
+% ---------- Header, footer, titles ----------
+\newcommand{\phead}[1]{%
+  {\footnotesize\textbf{Sa3ar} \saar\hfill{\color{soft}MS3106 and Mobile Programming · Phase 2: Plan and execute}\hfill{\mono\scriptsize\color{soft}#1}\par}
+  \vspace{2pt}{\color{rule}\hrule}\vspace{8pt}}
+\newcommand{\pfoot}[1]{\par\vfill{\mono\tiny\color{grey}Sa3ar · Mohamed Rabiea, Mahmoud Hawk, Omar Afifi, Youssef Naser, Ahmed Shalkamy\hfill #1\par}}
+\newcommand{\ptitle}[1]{{\LARGE\bfseries #1\par}\vspace{1pt}}
+\newcommand{\lead}[1]{{\large\color{grey}#1\par}}
+\newcommand{\h}[1]{\par\vspace{4pt}{\bfseries #1\par}}
+\newcommand{\note}[1]{\par{\footnotesize\color{soft}#1\par}}
+\newcommand{\dotline}[2]{\leavevmode\hbox to\linewidth{{\color{grey}#1}\ {\color{soft}\dotfill}\ {\mono #2}}\par\vskip2pt}
+\newcommand{\pill}[3]{\tikz[baseline=(p.base)]\node[fill=#1,rounded corners=2pt,inner xsep=3pt,inner ysep=1.5pt,text=#2,font=\scriptsize](p){#3};}
+\newcommand{\High}{\pill{verm!10}{verm}{High}}
+\newcommand{\Highg}{\pill{teal!10}{teal}{High}}
+\newcommand{\Med}{\pill{panel}{grey}{Medium}}
+\newcommand{\Low}{\pill{panel}{grey}{Low}}
+\newcommand{\Reached}{\pill{good!12}{good}{Reached}}
+\newcommand{\Fcast}{\pill{panel}{grey}{Forecast}}
+\newcommand{\mk}[1]{\tikz\draw[#1] (0,0)--(1mm,1mm)--(0,2mm)--(-1mm,1mm)--cycle;}
+\newcommand{\late}[1]{{\color{verm}#1}}
+
+\begin{document}
+% ==================== 00 Cover ====================
+\portrait
+\phead{00 · Cover}
+\vspace{22mm}
+{\mono\small\color{soft}Phase 2 · Plan and execute · Week 12\par}\vspace{6mm}
+{\fontsize{40}{46}\selectfont\bfseries Sa3ar \saar\par}\vspace{3mm}
+\begin{minipage}{0.8\linewidth}\Large\color{grey}The real final price of a product across Egyptian stores, for the way you pay and where you live.\end{minipage}
+\vspace{12mm}
+
+\colorbox{panel}{\begin{minipage}{0.55\linewidth}\vspace{4pt}
+\dotline{Listed price}{EGP 325.00}
+\dotline{Card fee}{EGP 15.00}
+{\color{ink}\hrule}\vspace{3pt}
+\dotline{\color{ink}\bfseries What you pay}{\bfseries EGP 340.00}\vspace{2pt}
+\end{minipage}}
+
+\vfill
+\begin{minipage}[t]{0.42\linewidth}
+\h{Contents}\footnotesize
+\begin{tabularx}{\linewidth}{@{}l Y r@{}}
+\toprule
+01 & Project charter & 12 marks\\\midrule
+02 & Gantt chart & 12 marks\\\midrule
+03 & Network diagram and critical path & 10 marks\\\midrule
+04 & Stakeholders & 8 marks\\\midrule
+05 & PERT estimates & 10 marks\\\midrule
+06 & Risk log & 12 marks\\\midrule
+07 & Software development life cycle & 12 marks\\\midrule
+08 & Progress report and contribution & 12 marks\\\midrule
+09 & Ten-minute run sheet & 6 marks\\\midrule
+10 & Mobile Programming rubric to evidence & \\\bottomrule
+\end{tabularx}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.54\linewidth}
+\h{Team}\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{17mm} Y L{31mm}@{}}
+\toprule
+Mohamed Rabiea & Team lead and project manager & \mono\scriptsize mohrabiea2252008-ctrl\\\midrule
+Mahmoud Hawk & Product lead & \mono\scriptsize mahmoudhawk59-byte\\\midrule
+Omar Afifi & UI developer & \mono\scriptsize anomaran2107-crypto\\\midrule
+Youssef Naser (Jo) & QA lead & \mono\scriptsize 89i49b2jgb-tech\\\midrule
+Ahmed Shalkamy & Front-end and device features & \mono\scriptsize ahmed777-shal\\\bottomrule
+\end{tabularx}
+\note{MS3106 Creative and Technology Industries Study Skills · Mobile Programming\\
+\href{https://github.com/mohrabiea2252008-ctrl/Sa3ar}{github.com/mohrabiea2252008-ctrl/Sa3ar} · schedule status 13 Dec 2026 · repository figures 30 Dec 2026}
+\end{minipage}
+\par\vspace{15mm}
+
+% ==================== 01 Charter ====================
+\portrait
+\phead{01 · Project charter}
+\ptitle{Project charter}
+\lead{This charter turns our Phase 1 brief into the agreed baseline. Version 1.0 was set on 12 Nov 2026, the day after the Phase 1 presentation. Version 1.1 adds the changes approved on 13 Dec, and version 1.2 brings the repository figures up to 30 Dec.}
+\vspace{4pt}
+\begin{minipage}[t]{0.485\linewidth}\footnotesize\setlength{\parskip}{4pt}
+\h{Why we are doing this}
+In Egypt the price on a listing is rarely the price you pay. A gaming top-up listed at EGP 325 costs EGP 340 once the card fee is added, and InstaPay, Vodafone Cash, Fawry, cards and valU all charge differently. Sa3ar shows the real final price of a product across Egyptian stores, for the way you pay and the place you live, before you buy.
+\h{Objectives and success criteria}
+\begin{itemize}
+\item Rank offers from at least 10 Egyptian stores by final price: base + payment fee + delivery $-$ cashback
+\item Final price matches the store checkout within the difference we agree with our customer
+\item Cached search results appear in under 1 second on mobile data
+\item Our customer passes the acceptance test and signs it off before the Week 12 rehearsal
+\end{itemize}
+\h{Scope}
+\textbf{In:} search across stores, final-price breakdown, payment-method choice, verified-seller ranking, watchlist and price alerts, accounts, PC builder, AI assistant, camera product scanner, GPS delivery pricing, product comparison, cart splitting, saved builds, phone and biometric sign-in, Arabic and English, light and dark themes.
+
+\textbf{Out:} buying inside the app, an iOS release, server-side scraping, WhatsApp and push alerts (deferred, CR-3).
+\h{Deliverables}
+Android app in Flutter · Supabase backend (database, auth, AI function) · automated test suite · Phase 2 plan and report · live demo at the Week 12 rehearsal.
+\h{Constraints and assumptions}
+Fixed date: Week 12 rehearsal. Budget: 450 person-hours (5 people × 12 h × 7.5 weeks) and EGP 0 cash, so only free tiers. We assume the stores keep public product pages and our customer can give us one hour for acceptance.
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\linewidth}\footnotesize
+\vspace{0pt}
+\colorbox{panel}{\begin{minipage}{\dimexpr\linewidth-2\fboxsep}
+\dotline{Sponsor}{MS3106 module tutor}
+\dotline{Customer}{Egyptian PC builder and gamer}
+\dotline{Project manager}{Mohamed Rabiea}
+\dotline{Life cycle}{Agile, 1-week increments}
+\dotline{Budget}{450 h · EGP 0}
+\dotline{Critical path}{56 days}
+\dotline{Start → rehearsal}{28 Oct → 23 Dec}
+\end{minipage}}
+\h{Milestones (baseline)}
+\begin{tabularx}{\linewidth}{@{}l Y r@{}}
+\toprule
+M1 & Phase 1 brief presented & \mono 11 Nov\\\midrule
+M2 & Cloud backend live & \mono 19 Nov\\\midrule
+M3 & Live prices from Egyptian stores & \mono 25 Nov\\\midrule
+M4 & All MVP features merged & \mono 13 Dec\\\midrule
+M5 & Customer acceptance sign-off & \mono 20 Dec\\\midrule
+M6 & Week 12 rehearsal & \mono 23 Dec\\\bottomrule
+\end{tabularx}
+\h{Team}
+\begin{tabularx}{\linewidth}{@{}L{28mm} Y@{}}
+\toprule
+Mohamed Rabiea & Team lead and project manager\\\midrule
+Mahmoud Hawk & Product lead\\\midrule
+Omar Afifi & UI developer\\\midrule
+Youssef Naser (Jo) & QA lead\\\midrule
+Ahmed Shalkamy & Front-end and device features\\\bottomrule
+\end{tabularx}
+\h{Top risks}
+R1 stores block our requests · R6 no money for servers · R3 payment fees we cannot confirm. Full living log in document 06.
+\h{Change log}
+\textbf{v1.0} 12 Nov · baseline from the Phase 1 brief\\
+\textbf{v1.1} 13 Dec · CR-1 Supabase replaces our own PostgreSQL + Redis server · CR-2 on-device fetching replaces Playwright scrapers · CR-3 WhatsApp and push alerts deferred, in-app alerts kept · CR-4 AI, camera, GPS and PC builder added for the Mobile Programming brief\\
+\textbf{v1.2} 30 Dec · app version 1.2.4+16; comparison, cart splitting, saved builds, phone and biometric sign-in added; test and contribution figures updated
+\end{minipage}
+\vspace{14mm}
+
+{\footnotesize
+\begin{minipage}{0.31\linewidth}{\color{ink}\hrule}\vspace{3pt}Sponsor · MS3106 tutor\end{minipage}\hfill
+\begin{minipage}{0.31\linewidth}{\color{ink}\hrule}\vspace{3pt}Customer\end{minipage}\hfill
+\begin{minipage}{0.31\linewidth}{\color{ink}\hrule}\vspace{3pt}Project manager · Mohamed Rabiea\end{minipage}\par}
+\pfoot{Project Charter · page 1 of 1}
+
+% ==================== 02 Gantt ====================
+\landscapepage
+\phead{02 · Gantt chart}
+\begin{minipage}[b]{0.55\linewidth}
+\ptitle{Gantt chart: plan against actual}
+{\color{grey}Every WBS activity with its finish-to-start links and milestones. Grey is the 12 Nov baseline, colour is what happened, from GitHub commits and our log. Live store data (E) finished 13 days late; running F and I alongside it and a whole-team integration week (2--8 Dec) kept the rehearsal date.\par}
+\end{minipage}\hfill
+\begin{minipage}[b]{0.4\linewidth}\small
+\dotline{Critical path}{\footnotesize A→B→C→E→F→I→J→P→S→R}
+\dotline{Length}{56 days, 28 Oct → 22 Dec}
+\dotline{Rehearsal M6}{plan 23 Dec · forecast 23 Dec}
+\end{minipage}
+\vspace{4pt}
+
+% x = days from 28 Oct; one day = 13.55 units
+\begin{tikzpicture}[x=0.643pt,y=-0.643pt,font=\fontsize{5.6}{6}\selectfont,
+  every node/.style={inner sep=0pt}]
+\def\X#1{(362+13.55*(#1))}
+\useasboundingbox (60,270) rectangle (1248,808);
+% section bands
+\foreach \y/\t in {303/1 Initiation,364/2 Planning,424/3 Design,464/4 Build,688/5 Test and acceptance,768/6 Close-out}{
+  \fill[panel] (60,\y-9) rectangle (1248,\y+10);
+  \node[anchor=west] at (63,\y) {\bfseries \t};}
+% week grid and month labels
+\foreach \d/\t in {4/1,11/8,18/15,25/22,32/29,39/6,46/13,53/20}{
+  \draw[rule] ({362+13.55*\d},281) -- ({362+13.55*\d},800);
+  \node[anchor=west,soft] at ({365+13.55*\d},287) {\mono\t};}
+\foreach \d/\t in {0/Oct,4/November 2026,34/December 2026}{
+  \draw[soft] ({362+13.55*\d},258) -- ({362+13.55*\d},280);
+  \node[anchor=west] at ({366+13.55*\d},265) {\t};}
+\node[anchor=west,soft] at (63,287) {WBS · ID · activity};
+\node[anchor=east,soft] at (1247,287) {finish vs plan};
+% activity labels: y/wbs/id/name/variance/colour
+\foreach \y/\w/\i/\n/\v/\c/\ic in {
+ 324/1.1/A/Customer discovery and idea scoring/+1 d late/verm/verm,
+ 341/1.2/B/{Phase 1 research, brief and deck}/+1 d late/verm/verm,
+ 385/2.1/C/Requirements and MVP backlog/+2 d late/verm/verm,
+ 405/2.2/Q/{Phase 2 plan, risk log and report}/+27 d late fc/verm/ink,
+ 445/3.1/D/UI design system and screen designs/+14 d late/verm/ink,
+ 486/4.1/E/Live store data from Egyptian stores/+13 d late/verm/verm,
+ 506/4.2/F/{Product matching, fee and price engine}/on plan/soft/verm,
+ 526/4.3/G/Cloud backend: database and accounts/+19 d late/verm/ink,
+ 547/4.4/H/Flutter screens and navigation/+11 d late/verm/ink,
+ 567/4.5/K/{Google APIs: Sign-In, Gemini, Maps}/+24 d late fc/verm/ink,
+ 587/4.6/N/{Responsive layout, dark mode, Arabic RTL}/+7 d late/verm/ink,
+ 608/4.7/I/App state and integration/+1 d late/verm/verm,
+ 628/4.8/J/AI assistant and AI product scanner/5 d early/good/verm,
+ 648/4.9/L/Camera scanner and GPS delivery/3 d early/good/ink,
+ 669/4.10/M/Price alerts and watchlist/2 d early/good/ink,
+ 709/5.1/O/Automated tests and device testing/+5 d late fc/verm/ink,
+ 730/5.2/P/Bug fixing and stabilisation/on plan fc/soft/verm,
+ 750/5.3/S/Customer acceptance test/on plan fc/soft/verm,
+ 790/6.1/R/Rehearsal and live-demo preparation/on plan fc/soft/verm}{
+  \node[anchor=west,soft] at (66,\y) {\mono\w};
+  \node[anchor=west,text=\ic] at (104,\y) {\mono\bfseries\i};
+  \node[anchor=west] at (120,\y) {\n};
+  \node[anchor=west,text=\c] at (1171,\y) {\mono\v};}
+% dependency links (from end of predecessor to start of successor)
+\foreach \a/\ya/\b/\yb in {6/321/6/338, 14/338/14/382, 17/382/17/482, 29/482/29/502, 36/502/36/604, 41/604/41/624, 47/624/47/726, 52/726/52/746, 54/746/54/786}
+  \draw[verm] ({362+13.55*\a},\ya) -- ({362+13.55*\a+3},\ya) |- ({362+13.55*\b-3},\yb-6) |- ({362+13.55*\b},\yb);
+\foreach \a/\ya/\b/\yb in {17/382/17/401, 17/382/17/442, 17/382/17/523, 22/442/22/543, 23/523/23/563, 31/543/31/584, 23/523/36/604, 31/543/36/604,
+  41/604/41/644, 41/604/41/665, 41/604/41/705, 26/563/47/726, 35/584/47/726, 45/644/47/726, 44/665/47/726, 46/705/47/726, 25/401/54/786}
+  \draw[plan] ({362+13.55*\a},\ya) -- ({362+13.55*\b},\ya) -- ({362+13.55*\b},\yb-4);
+% baseline bars: y/start/end/critical
+\foreach \y/\s/\e/\k in {321/0/6/1,338/6/14/1,382/14/17/1,401/17/25/0,442/17/22/0,482/17/29/1,502/29/36/1,523/17/23/0,543/22/31/0,563/23/26/0,584/31/35/0,604/36/41/1,624/41/47/1,644/41/45/0,665/41/44/0,705/41/46/0,726/47/52/1,746/52/54/1,786/54/56/1}{
+  \ifnum\k=1 \draw[verm,fill=plan] ({362+13.55*\s},\y-3) rectangle ({362+13.55*\e},\y+3);
+  \else \fill[plan] ({362+13.55*\s},\y-3) rectangle ({362+13.55*\e},\y+3);\fi}
+% actual bars
+\foreach \y/\s/\e in {328/0/7,345/7/15,389/15/19,409/17/47,449/17/36,490/17/42,510/19/36,530/35/42,551/33/42,571/38/47,591/35/42,612/34/42,632/37/42,652/38/42,673/36/42,713/35/47,733/42/47}
+  \fill[teal] ({362+13.55*\s},\y-3) rectangle ({362+13.55*\e},\y+3);
+% forecast bars
+\foreach \y/\s/\e in {409/47/52,571/47/50,713/47/51,733/47/52,753/52/54,794/54/56}
+  \draw[teal,pattern=north east lines,pattern color=teal] ({362+13.55*\s},\y-3) rectangle ({362+13.55*\e},\y+3);
+% milestones: filled grey = planned, filled teal = actual, hollow = forecast
+\newcommand{\dia}[3]{\draw[#3] (#1,#2-5) -- (#1+5,#2) -- (#1,#2+5) -- (#1-5,#2) -- cycle;}
+\dia{552}{336}{fill=plan} \dia{552}{345}{fill=teal}
+\dia{667}{523}{fill=plan} \dia{931}{530}{fill=teal}
+\dia{748}{482}{fill=plan} \dia{931}{490}{fill=teal}
+\dia{992}{624}{fill=plan} \dia{925}{632}{fill=teal}
+\dia{1087}{746}{fill=plan} \dia{1087}{754}{fill=white}
+\dia{1128}{786}{fill=plan} \dia{1128}{795}{fill=white}
+\foreach \x/\y/\t in {559/345/M1,937/530/M2,937/490/M3,999/628/M4,1094/750/M5,1136/791/M6}
+  \node[anchor=west] at (\x,\y) {\bfseries\t};
+\draw[dashed] (999,272) -- (999,800);
+\node[fill=ink,text=white,inner sep=2pt,rounded corners=1pt] at (999,264) {\mono status 13 Dec};
+\end{tikzpicture}
+
+{\scriptsize\color{grey}
+\tikz\fill[plan](0,0)rectangle(6mm,2mm); planned\quad
+\tikz\draw[verm,fill=plan](0,0)rectangle(6mm,2mm); planned, critical path\quad
+\tikz\fill[teal](0,0)rectangle(6mm,2mm); actual\quad
+\tikz\draw[teal,pattern=north east lines,pattern color=teal](0,0)rectangle(6mm,2mm); forecast\quad
+\mk{fill=plan} grey planned milestone · \mk{fill=teal} colour actual · \mk{fill=white} forecast\quad fc = forecast finish · week lines start on Sunday\par}
+\pfoot{Gantt Chart · page 1 of 1}
+
+% ==================== 03 Network ====================
+\landscapepage
+\phead{03 · Network diagram and critical path}
+\begin{minipage}[t]{0.62\linewidth}\vspace{0pt}
+\ptitle{Network diagram and critical path}
+\lead{Activity on node. Durations are the PERT expected times (document 05), in days counted from 28 Oct. The critical path is drawn in vermilion and has zero slack.}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.3\linewidth}\vspace{0pt}\scriptsize
+\renewcommand{\arraystretch}{1.5}
+\begin{tabular}{|c|c|c|l}
+\cline{1-3} ES & Dur & EF & \color{soft}earliest start / finish\\\cline{1-3}
+\multicolumn{3}{|c|}{ID activity} & \color{soft}days from 28 Oct\\\cline{1-3}
+LS & Slack & LF & \color{soft}latest start / finish\\\cline{1-3}
+\end{tabular}
+\end{minipage}
+
+% node: x,y (top-left)/colour/ID/name/ES/Dur/EF/LS/Slack/LF
+\newcommand{\act}[9]{%
+  \def\cx{#1}\def\cy{#2}\def\cc{#3}\def\id{#4}\def\nm{#5}\def\es{#6}\def\du{#7}\def\ef{#8}\def\ls{#9}\actrest}
+\newcommand{\actrest}[2]{%
+  \draw[\cc,rounded corners=2pt,fill=white] (\cx,\cy) rectangle (\cx+101,\cy+66);
+  \draw[rule] (\cx,\cy+16)--(\cx+101,\cy+16) (\cx,\cy+50)--(\cx+101,\cy+50)
+    (\cx+34,\cy)--(\cx+34,\cy+16) (\cx+67,\cy)--(\cx+67,\cy+16) (\cx+34,\cy+50)--(\cx+34,\cy+66) (\cx+67,\cy+50)--(\cx+67,\cy+66);
+  \node at (\cx+17,\cy+8) {\mono\es}; \node at (\cx+50,\cy+8) {\mono\bfseries\du}; \node at (\cx+84,\cy+8) {\mono\ef};
+  \node[anchor=north west,align=left,inner sep=0pt] at (\cx+5,\cy+21) {\textbf{\mono\id}};
+  \node[anchor=north west,align=left,inner sep=0pt] at (\cx+17,\cy+22) {\nm};
+  \node at (\cx+17,\cy+58) {\mono\ls}; \node at (\cx+50,\cy+58) {\mono\bfseries#1}; \node at (\cx+84,\cy+58) {\mono#2};}
+\begin{center}
+\begin{tikzpicture}[x=0.643pt,y=-0.643pt,font=\fontsize{5}{5.6}\selectfont]
+% links
+\begin{scope}[soft,-{Latex[length=3pt]}]
+\draw (408,436)-|(417,350)--(425,350); \draw (408,436)-|(417,521)--(425,521); \draw (408,436)-|(417,606)--(425,606);
+\draw (526,350)--(543,350); \draw (644,350)--(653,350)--(662,350); \draw (644,350)-|(653,420)--(662,428);
+\draw (526,521)--(543,521); \draw (644,521)-|(653,440)--(662,440);
+\draw (763,436)-|(772,265)--(781,265); \draw (763,436)-|(772,350)--(781,350); \draw (763,436)-|(772,521)--(781,521);
+\draw (763,350)--(781,350);
+\end{scope}
+\draw[soft] (882,265)-|(891,436) (882,350)-|(891,436) (882,521)-|(891,436);
+\draw[soft] (526,521)-|(535,478)--(891,478); \draw[soft] (763,308)--(891,308);
+\draw[soft] (526,606)--(1128,606)--(1128,393)--(1009,393)--(1009,425);
+\foreach \a/\b in {170/188,289/307,408/425,526/543,644/662,763/781,882/899,1000/1018,1119/1136}
+  \draw[verm,thick,-{Latex[length=4pt]}] (\a,436)--(\b,436);
+% nodes
+\act{69}{403}{verm}{A}{Customer discovery\\and idea scoring}{0}{6}{6}{0}{0}{6}
+\act{188}{403}{verm}{B}{Phase 1 research,\\brief and deck}{6}{8}{14}{6}{0}{14}
+\act{307}{403}{verm}{C}{Requirements and\\MVP backlog}{14}{3}{17}{14}{0}{17}
+\act{425}{403}{verm}{E}{Live store data\\from Egyptian…}{17}{12}{29}{17}{0}{29}
+\act{543}{403}{verm}{F}{Product matching,\\fee and price…}{29}{7}{36}{29}{0}{36}
+\act{662}{403}{verm}{I}{App state and\\integration}{36}{5}{41}{36}{0}{41}
+\act{781}{403}{verm}{J}{AI assistant and AI\\product scanner}{41}{6}{47}{41}{0}{47}
+\act{899}{403}{verm}{P}{Bug fixing and\\stabilisation}{47}{5}{52}{47}{0}{52}
+\act{1018}{403}{verm}{S}{Customer acceptance\\test}{52}{2}{54}{52}{0}{54}
+\act{1136}{403}{verm}{R}{Rehearsal and\\live-demo…}{54}{2}{56}{54}{0}{56}
+\act{425}{317}{soft}{D}{UI design system\\and screen designs}{17}{5}{22}{22}{5}{27}
+\act{543}{317}{soft}{H}{Flutter screens and\\navigation}{22}{9}{31}{27}{5}{36}
+\act{662}{317}{soft}{N}{Responsive layout,\\dark mode, Arabic…}{31}{4}{35}{43}{12}{47}
+\act{781}{232}{soft}{M}{Price alerts and\\watchlist}{41}{3}{44}{44}{3}{47}
+\act{781}{317}{soft}{L}{Camera scanner and\\GPS delivery}{41}{4}{45}{43}{2}{47}
+\act{425}{488}{soft}{G}{Cloud backend:\\database and…}{17}{6}{23}{30}{13}{36}
+\act{543}{488}{soft}{K}{Google APIs:\\Sign-In, Gemini…}{23}{3}{26}{44}{21}{47}
+\act{781}{488}{soft}{O}{Automated tests and\\device testing}{41}{5}{46}{42}{1}{47}
+\act{425}{573}{soft}{Q}{Phase 2 plan, risk\\log and report}{17}{8}{25}{46}{29}{54}
+\end{tikzpicture}
+\end{center}
+\footnotesize
+\begin{minipage}[t]{0.485\linewidth}
+\dotline{Critical path}{A → B → C → E → F → I → J → P → S → R}
+\dotline{Durations on it}{6 + 8 + 3 + 12 + 7 + 5 + 6 + 5 + 2 + 2}
+\dotline{Length}{56 days}
+\dotline{Dates}{28 Oct → 22 Dec, rehearsal 23 Dec}
+\dotline{Agrees with Gantt}{yes, M6 on 23 Dec in both}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\linewidth}
+\dotline{Near-critical}{O (1 d), L (2 d), M (3 d), D (5 d), H (5 d)}
+\dotline{Most slack}{Q Phase 2 documents (29 d)}
+\dotline{Biggest risk on path}{E live store data, P = 20 d}
+\dotline{Path $\sigma$}{3.82 days}
+\dotline{Chance to finish by day 60}{85 \%}
+\end{minipage}
+\note{Forward pass: ES = latest EF of the predecessors, EF = ES + duration. Backward pass from day 56: LF = earliest LS of the successors, LS = LF $-$ duration. Slack = LS $-$ ES. Watch item: O (tests) has 1 day of slack, so a slow test week moves the rehearsal.}
+\pfoot{Network Diagram Critical Path · page 1 of 1}
+
+% ==================== 04 Stakeholders ====================
+\landscapepage
+\phead{04 · Stakeholders}
+\ptitle{Stakeholders}
+\lead{Who has a stake in Sa3ar, how much they care, how much they can change it, and what we do to keep each of them with us.}
+{\footnotesize
+\begin{tabularx}{\linewidth}{@{}l L{25mm} L{42mm} l l Y L{40mm} L{17mm}@{}}
+\# & Stakeholder & Interest: what they want & Influence & Interest & How we engage them & Done so far & Owner\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+1 & \textbf{Our customer} & An Egyptian PC builder and gamer. Wants to see the true total before paying and to trust the seller & \High & \Highg & Manage closely. Weekly WhatsApp check-in with a build to try. 45-minute acceptance session 19 Dec (plan below) & Phase 1 interview gave us the EGP 325 → 340 example and the payment-fee problem & Mohamed\\\midrule
+2 & \textbf{MS3106 tutor (sponsor)} & A plan we follow, honest tracking, every member contributing & \High & \Highg & Manage closely. Charter approval, Week 12 rehearsal, apply feedback before the final & Phase 1 presented 11 Nov & Mohamed\\\midrule
+3 & \textbf{Mobile Programming tutor} & Working features: AI, Google APIs, Supabase, camera, GPS, dark mode & \High & \Highg & Manage closely. Rubric mapped to code (document 10); demo every rubric line live & Week 6 proposal and wireframes & Hawk\\\midrule
+4 & \textbf{Shoppers in Egypt} & Pay less, avoid fake sellers, use it in Arabic & \Med & \Highg & Keep informed. Five quick usability tests 15--17 Dec with friends who buy PC parts; short survey on fees & Customer discovery for Phase 1 & Youssef\\\midrule
+5 & \textbf{Egyptian stores} & Traffic to their store; may dislike automated visits & \High & \Low & Keep satisfied. Rate limits per store, link to their own page, stop on block pages, no in-app buying & Polite fetching built into live.dart & Mohamed\\\midrule
+6 & \textbf{Payment providers} & InstaPay, Vodafone Cash, Fawry, valU, banks: their fees decide the total & \Low & \Low & Monitor. Re-check published fees at every risk review & Fee table in engine/core.dart & Ahmed\\\midrule
+7 & \textbf{Platform providers} & Supabase and Google (Gemini, Sign-In, Maps) set quotas and terms & \Med & \Low & Monitor quotas weekly; keep keys in Supabase secrets, never in the app & Moved AI to Gemini Flash-Lite after hitting the Flash quota & Hawk\\\midrule
+8 & \textbf{Our team} & A good grade, fair credit, no last-night crunch & \High & \Highg & Manage closely. Weekly meeting, one owner per folder, commits under each member's own account & Ownership split 1--3 Dec & Mohamed\\\midrule
+9 & \textbf{Other teams (audience)} & A clear 10-minute talk they can question & \Low & \Med & Keep informed. We attend every slot and ask at least one question per team & Week 6 audience & All\\\bottomrule
+\end{tabularx}}
+\pfoot{Stakeholders · page 1 of 2}
+
+\landscapepage
+\phead{04 · Stakeholders}
+\begin{minipage}[t]{0.34\linewidth}\vspace{0pt}
+\h{Power and interest}
+\begin{tikzpicture}[x=0.75mm,y=0.75mm,font=\scriptsize]
+\draw[rule] (0,0) rectangle (100,100) (50,0)--(50,100) (0,50)--(100,50);
+\node[anchor=north west,soft] at (1,99) {Keep satisfied};
+\node[anchor=north west,soft] at (51,99) {Manage closely};
+\node[anchor=south west,soft] at (1,1) {Monitor};
+\node[anchor=south west,soft] at (51,1) {Keep informed};
+\node at (50,-6) {Interest in Sa3ar →};
+\node[rotate=90] at (-6,50) {Influence over Sa3ar →};
+\foreach \n/\x/\y/\c in {1/92/91/verm,2/71/87/verm,3/59/81/verm,4/85/57/teal,5/26/79/teal,6/22/27/teal,7/34/61/teal,8/85/70/teal,9/61/19/teal}
+  \node[circle,fill=\c,text=white,inner sep=0pt,minimum size=5mm] at (\x,\y) {\bfseries\n};
+\end{tikzpicture}
+\note{Vermilion: the three people who sign off our work.}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.6\linewidth}\vspace{0pt}\small
+\h{Acceptance session with our customer}
+\note{45 minutes on 19 Dec, on their own phone, using a release build. One of us runs it, one takes notes. We watch, we don't help.}
+\begin{tabularx}{\linewidth}{@{}r Y@{}}
+\toprule
+\mono 5 min & Warm-up: what the session is for, that we are testing the app and not them\\\midrule
+\mono 10 min & Context: how they check prices today, the last part they bought, where fees surprised them\\\midrule
+\mono 20 min & Tasks, each pass or fail:\newline
+T1 Find the cheapest RTX 4060 when paying by InstaPay, delivered to your governorate\newline
+T2 Switch to Fawry and explain why the total changed\newline
+T3 Set a price alert and find it again\newline
+T4 Scan a product box with the camera and reach its price\newline
+T5 Ask the AI for a gaming PC within your budget\\\midrule
+\mono 5 min & Reaction: compare two final prices against the real checkout page (success criterion 2)\\\midrule
+\mono 5 min & Sign-off on the charter's criteria, or a written list of what must change\\\bottomrule
+\end{tabularx}
+\note{Pass rule agreed in the charter: T1--T3 must pass; final price within the agreed difference on both checks.}
+\end{minipage}
+\pfoot{Stakeholders · page 2 of 2}
+
+% ==================== 05 PERT ====================
+\portrait
+\phead{05 · PERT estimates}
+\ptitle{PERT estimates}
+\lead{Three-point estimates in days for every WBS activity, set in the planning meeting on 12 Nov. O is the best case, M the most likely, P the worst realistic case. Highlighted rows are on the critical path.}
+{\scriptsize\mono
+\newcommand{\crit}{\rowcolor{verm!7}}
+\newcommand{\sect}[1]{\multicolumn{11}{@{}l}{\textbf{#1}}\\\midrule}
+\begin{tabularx}{\linewidth}{@{}l l >{\rmfamily\RaggedRight}X l r r r r r r r@{}}
+WBS & ID & \mono Activity & After & O & M & P & te & $\sigma$ & $\sigma^2$ & Actual\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+\sect{1 Initiation}
+\crit 1.1 & A & Customer discovery and idea scoring & -- & 3 & 5 & 13 & 6 & 1.67 & 2.78 & 7\\\midrule
+\crit 1.2 & B & Phase 1 research, brief and deck & A & 5 & 8 & 11 & 8 & 1.00 & 1.00 & 8\\\midrule
+\sect{2 Planning}
+\crit 2.1 & C & Requirements and MVP backlog & B & 2 & 3 & 4 & 3 & 0.33 & 0.11 & 4\\\midrule
+2.2 & Q & Phase 2 plan, risk log and report & C & 5 & 8 & 11 & 8 & 1.00 & 1.00 & open\\\midrule
+\sect{3 Design}
+3.1 & D & UI design system and screen designs & C & 3 & 5 & 7 & 5 & 0.67 & 0.44 & 19\\\midrule
+\sect{4 Build}
+\crit 4.1 & E & Live store data from Egyptian stores & C & 8 & 11 & 20 & 12 & 2.00 & 4.00 & 25\\\midrule
+\crit 4.2 & F & Product matching, fee and price engine & E & 4 & 6 & 14 & 7 & 1.67 & 2.78 & 17\\\midrule
+4.3 & G & Cloud backend: database and accounts & C & 4 & 6 & 8 & 6 & 0.67 & 0.44 & 7\\\midrule
+4.4 & H & Flutter screens and navigation & D & 6 & 9 & 12 & 9 & 1.00 & 1.00 & 9\\\midrule
+4.5 & K & Google APIs: Sign-In, Gemini, Maps & G & 2 & 3 & 4 & 3 & 0.33 & 0.11 & open\\\midrule
+4.6 & N & Responsive layout, dark mode, Arabic RTL & H & 3 & 4 & 5 & 4 & 0.33 & 0.11 & 7\\\midrule
+\crit 4.7 & I & App state and integration & F, G, H & 3 & 5 & 7 & 5 & 0.67 & 0.44 & 8\\\midrule
+\crit 4.8 & J & AI assistant and AI product scanner & I & 3 & 5 & 13 & 6 & 1.67 & 2.78 & 5\\\midrule
+4.9 & L & Camera scanner and GPS delivery & I & 3 & 4 & 5 & 4 & 0.33 & 0.11 & 4\\\midrule
+4.10 & M & Price alerts and watchlist & I & 2 & 3 & 4 & 3 & 0.33 & 0.11 & 6\\\midrule
+\sect{5 Test and acceptance}
+5.1 & O & Automated tests and device testing & I & 3 & 5 & 7 & 5 & 0.67 & 0.44 & open\\\midrule
+\crit 5.2 & P & Bug fixing and stabilisation & J, K, L, M, N, O & 3 & 5 & 7 & 5 & 0.67 & 0.44 & open\\\midrule
+\crit 5.3 & S & Customer acceptance test & P & 1 & 2 & 3 & 2 & 0.33 & 0.11 & open\\\midrule
+\sect{6 Close-out}
+\crit 6.1 & R & Rehearsal and live-demo preparation & P, Q, S & 1 & 2 & 3 & 2 & 0.33 & 0.11 & open\\\midrule
+\multicolumn{7}{@{}l}{\textbf{Critical path A → B → C → E → F → I → J → P → S → R}} & \textbf{56} & \textbf{3.82} & \textbf{14.56} & \\\bottomrule
+\end{tabularx}}
+\pfoot{PERT Estimates · page 1 of 2}
+
+\portrait
+\phead{05 · PERT estimates}
+\h{Time estimation, worked for E}
+\dotline{Expected time te}{(O + 4M + P) / 6}
+\dotline{E}{(8 + 4×11 + 20) / 6 = 72 / 6}
+\dotline{te}{12 days}
+\dotline{Standard deviation $\sigma$}{(P $-$ O) / 6}
+\dotline{E}{(20 $-$ 8) / 6 = 2.00 days}
+\h{How sure is the date}
+\dotline{Path length Σte}{56 days}
+\dotline{Path variance Σ$\sigma^2$}{14.56}
+\dotline{Path $\sigma$}{√14.56 = 3.82 days}
+\dotline{Finish by day 56}{50 \%}
+\dotline{Finish by day 60, z = 1.05}{85 \%}
+\h{What the actual durations taught us}
+Most activities landed inside their O--P range. Two did not. Live store data (E) took 25 days against a worst case of 20: we had not expected that a third of the stores would answer plain requests with bot checks. Design (D) took 19 days against 7 because it kept going while the screens were built. Both are now in the risk log, and for the final build we add a 5-day buffer before acceptance instead of trusting P.
+
+\note{``Actual'' is calendar days from first to last commit or log entry for the activity. Open activities are still running on 13 Dec.}
+\pfoot{PERT Estimates · page 2 of 2}
+
+% ==================== 06 Risk log ====================
+\newcommand{\riskhead}{ID & Risk: cause → event → effect & Response & Owner & 12 Nov & 26 Nov & 10 Dec & Now & What happened and how we handled it\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}}
+\newcommand{\sh}[1]{\pill{verm!14}{verm}{\mono #1}}
+\newcommand{\sm}[1]{\pill{panel}{ink}{\mono #1}}
+\newcommand{\sg}[1]{\pill{good!12}{good}{\mono #1}}
+\newcommand{\risktab}{\begin{tabularx}{\linewidth}{@{}l L{52mm} L{44mm} L{15mm} L{12mm} L{12mm} L{14mm} L{15mm} Y@{}}\riskhead}
+\landscapepage
+\phead{06 · Risk log}
+\ptitle{Risk log}
+\lead{A living log, reviewed every two weeks. Each risk is written as cause → event → effect. Scores are probability × impact, each 1 to 5. A dash means the risk had not been found yet.}
+{\small Risks logged \textbf{14}\qquad Happened so far \textbf{8}\qquad Still open \textbf{3}\qquad Next review \textbf{24 Dec}, after the rehearsal\par}
+{\scriptsize
+\risktab
+R1 & Stores use bot protection → our requests get blocked → prices stop updating for those stores & \textbf{Reduce}\newline Retry with backoff, per-store rate limit, detect bot-check pages, hidden WebView takes over & Mohamed & \sh{16}\newline Open & \sh{20}\newline Occurred & \sm{9}\newline Controlled & Controlled & Happened during the November rebuild on several stores. Built the WebView fallback and polite limits; store\_timeout\_test guards it\\\midrule
+R2 & Stores name the same product differently in Arabic and English → offers are not grouped → unfair comparison & \textbf{Reduce}\newline Title clean-up, spec extraction and fuzzy matching, tested on real titles & Mohamed & \sm{12}\newline Open & \sm{12}\newline Occurred & \sg{6}\newline Controlled & Controlled & Mismatches seen in the first rebuild. extract\_test and price\_engine\_test now cover them\\\midrule
+R3 & Payment fees are not published clearly → a wrong fee → a wrong final price & \textbf{Reduce}\newline Check each fee against real checkout pages; agree the allowed difference with the customer & Ahmed & \sh{15}\newline Open & \sh{15}\newline Open & \sm{12}\newline Open & Open & Not happened yet. Two checkout comparisons are part of the 19 Dec acceptance session\\\midrule
+R4 & Team shrinks from six to five → fewer hours → late delivery & \textbf{Accept}\newline Re-baseline to 450 h, protect a 4-hour weekly buffer, cut nice-to-haves first & Mohamed & \sh{15}\newline Occurred & \sg{6}\newline Controlled & \sg{6}\newline Controlled & Closed & Happened at baseline. Plan reset from 540 h to 450 h on 12 Nov\\\midrule
+R5 & Store prices change during the day → users see old prices → they miss real drops or trust us less & \textbf{Reduce}\newline Cache shows instantly, every store refreshes in parallel, each price labelled live or cached & Mohamed & \sm{12}\newline Open & \sm{12}\newline Open & \sg{6}\newline Controlled & Controlled & Freshness labels shipped 8 Dec; the AI must name store and sync time\\\midrule
+R6 & We have no money for servers → a scraping server and Redis cost money → the backend never goes live & \textbf{Avoid}\newline Fetch on the phone, use Supabase and Gemini free tiers, drop our own server (CR-1, CR-2) & Mohamed & \sm{12}\newline Open & \sh{20}\newline Occurred & \sg{4}\newline Closed & Closed & Became real when we priced hosting for the scrapers. Architecture changed; cost is EGP 0\\\midrule
+R7 & The AI key ships inside the app → someone extracts it → bills or abuse on our account & \textbf{Transfer}\newline Key lives in Supabase secrets behind an Edge Function; body size capped at 8 MB & Hawk & -- & \sh{15}\newline Open & \sg{5}\newline Controlled & Controlled & Added 26 Nov. Function built 5 Dec, no key in the repo\\\bottomrule
+\end{tabularx}}
+\pfoot{Risk Log · page 1 of 2}
+
+\landscapepage
+\phead{06 · Risk log}
+{\scriptsize
+\risktab
+R8 & Free AI quota is small → the assistant stops answering during the demo → we lose AI marks & \textbf{Reduce}\newline Use Gemini Flash-Lite (separate, larger daily quota); keep a recorded backup of the AI demo & Hawk & -- & -- & \sh{16}\newline Occurred & Controlled & Hit Gemini Flash's 20-requests-a-day limit while testing; switched to Flash-Lite before the 8 Dec upload. Logged at the 10 Dec review\\\midrule
+R9 & Most code is pushed from one account → GitHub does not show who built what → contribution marks suffer & \textbf{Reduce}\newline One owner per folder; each member commits their own part under their own account & Mohamed & -- & \sh{16}\newline Occurred & \sm{8}\newline Controlled & Controlled & By 30 Nov 42 of 51 commits were Mohamed's. Split on 1--3 Dec; all five have committed since\\\midrule
+R10 & Config or keys get committed → secrets leak publicly → accounts misused & \textbf{Reduce}\newline Only the publishable Supabase key in code, row-level security on every table, review before upload & Mohamed & -- & -- & \sm{8}\newline Occurred & Controlled & firebase\_options.dart was pushed and removed within 30 minutes on 2 Dec when we left Firebase\\\midrule
+R11 & Tests sit in a folder Flutter does not run → a broken engine slips through → demo crash & \textbf{Reduce}\newline Keep tests in test/, run the full suite before every merge day & Youssef & -- & -- & \sm{12}\newline Occurred & Controlled & Tests were uploaded to tests/ on 2--3 Dec. Moved to test/ on 8 Dec\\\midrule
+R12 & Google Sign-In client ID is not set in the release build → the Google button stays hidden → Google API marks at risk & \textbf{Reduce}\newline Add the web client ID and the release SHA-1 in Google Cloud before 16 Dec; Gemini covers Google APIs meanwhile & Hawk & -- & -- & \sm{9}\newline Open & Open & Found in the 10 Dec review: config.dart defaults it to empty\\\midrule
+R13 & Venue Wi-Fi or a store is down → the live demo shows empty results → demo marks lost & \textbf{Reduce}\newline Warm the cache before the slot, phone hotspot, a 60-second screen recording as backup & Youssef & -- & \sm{10}\newline Open & \sm{10}\newline Open & Open & Not happened. Cache warm-up and backup recording are in the run sheet\\\midrule
+R14 & User refuses camera or location permission → scanner or delivery pricing cannot run → the features look broken & \textbf{Reduce}\newline Gallery option in the scanner, manual governorate and area picker for delivery & Ahmed & -- & \sm{6}\newline Open & \sg{2}\newline Closed & Closed & Both fallbacks shipped 8 Dec\\\bottomrule
+\end{tabularx}}
+\note{Scores 15 and above are vermilion, under 8 green. Response types follow the module: avoid, reduce, transfer, accept. Transfer for R7 moves the key and its abuse protection to Supabase's managed secrets and function limits.}
+\pfoot{Risk Log · page 2 of 2}
+
+% ==================== 07 SDLC ====================
+\portrait
+\phead{07 · Software development life cycle}
+\ptitle{Software development life cycle}
+\lead{We used an Agile life cycle: short Scrum-style increments of about a week, each ending in a build we could run, inside the fixed course deadlines.}
+\vspace{4pt}
+\begin{minipage}[t]{0.485\linewidth}\footnotesize
+\h{Why Agile fits Sa3ar}
+We could not know which stores would block us, or how much a backend would cost, until we tried. Both changed our plan in November. Agile let us change the architecture between increments without throwing the plan away, because the scope moved and the deadline did not.
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\linewidth}\footnotesize
+\h{Why not Waterfall}
+Waterfall freezes the design before building. Our first design used server scrapers and Redis; it would have been finished on paper and then failed on cost and blocking (R1, R6). The Mobile Programming brief also added AI, camera and GPS after Phase 1, which a frozen spec handles badly.
+\end{minipage}
+\h{What we actually did at each stage}
+{\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{22mm} Y L{48mm}@{}}
+Stage & What our team did & Evidence\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+\textbf{Planning} & Scored 7 ideas on user need 30 \%, feasibility 25 \%, gap 20 \%, mobile fit 15 \%, risk 10 \%. Sa3ar won at 3.90. Set the 450 h baseline, WBS, PERT and this charter on 12 Nov. & Phase 1 deck in the repo (slides 6--7, 15); documents 01, 03, 05\\\midrule
+\textbf{Requirements} & Wrote the MVP list and main user journey with our customer's EGP 325 → 340 example. Turned it into rules the code must keep, like ``an out-of-stock offer never reaches the user''. & Phase 1 slides 12--13; rule at the top of lib/engine/core.dart\\\midrule
+\textbf{Design} & Four wireframed screens with navigation in Week 6, then a design system: light and dark palettes, accent picker, Arabic right-to-left. Database designed as three tables with row-level security. & lib/core/theme.dart (2 Dec, 8 Dec); supabase/migrations/\newline 20261205000000\_init.sql\\\midrule
+\textbf{Build} & Increments, each ending with a working build pushed to GitHub. Every member owns a folder and commits it under their own account. & Increments table below; 57 commits on main (30 Dec)\\\midrule
+\textbf{Testing} & 356 test cases declared in 39 files (30 Dec): price engine, PC builder, matching, store timeouts, location, sign-in, theme and UI. Manual checks on our own Android phones in light, dark, Arabic and on mobile data. & test/ (a4e412c, 8 Dec; e48ec51, 30 Dec); store\_timeout\_test after R1\\\midrule
+\textbf{Acceptance} & Planned 19 Dec with our customer: five tasks and two checkout comparisons against the charter's success criteria, then sign-off. & Session plan in document 04; result goes in the final report\\\midrule
+\textbf{Review} & Risk reviews on 12 Nov, 26 Nov and 10 Dec. After increment 2 we changed how we work: one owner per folder, smaller uploads, tests before merge day. & Risk log (06); decisions D1--D9 in the progress report (08)\\\bottomrule
+\end{tabularx}}
+\h{Increments}
+\newcommand{\inchead}{\# & Dates & Goal & Outcome & Commits\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}}
+\newcommand{\inctab}{\begin{tabularx}{\linewidth}{@{}l L{24mm} L{30mm} Y L{40mm}@{}}\inchead}
+{\footnotesize
+\inctab
+0 & 28 Oct -- 12 Nov & Prototype and Phase 1 & Search and price engine prototype, Phase 1 deck & \mono\scriptsize 583dde6 · 35d2572 · b123d55 · 6b2af39\\\midrule
+1 & 18 Nov -- 30 Nov & Rebuild the engine & Repo cleared of generated folders; engine rebuilt as core, live and state & \mono\scriptsize fcb518b · 6746c01 · 80471b9\\\bottomrule
+\end{tabularx}}
+\pfoot{SDLC · page 1 of 2}
+
+\portrait
+\phead{07 · Software development life cycle}
+{\footnotesize
+\inctab
+2 & 1 Dec -- 3 Dec & Split by owner & Code split into engine, core, data, screens, widgets; each member uploads their part & \mono\scriptsize a99538e · 3782af1 · 76f5f8a · e18f40e · 6048c32\\\midrule
+3 & 4 Dec -- 8 Dec & Cloud, AI and device features & Supabase, Gemini function, scanner, GPS, assistant, tests moved to test/ & \mono\scriptsize 494d8a5 · b023ea2 · a4e412c · c22514c · 00be2b6\\\midrule
+4 & 9 Dec -- 23 Dec & Stabilise and extend & Bug fixing, new shopping and sign-in features, wider tests & \mono\scriptsize 6dbd8c9 · 6ad9bbc · c35a740 · b2c93e6\\\midrule
+5 & 23 Dec -- 30 Dec & Polish and test & Location, widgets and test suite updated (app 1.2.4) & \mono\scriptsize 9a0dc4e · e48ec51\\\bottomrule
+\end{tabularx}}
+\note{Commit hashes are on github.com/mohrabiea2252008-ctrl/Sa3ar. Being honest about the process: we did not run formal daily stand-ups, and most code was uploaded through GitHub's web page, which is why commit messages still read ``Add files via upload''. Clearer messages are something we need to improve.}
+\pfoot{SDLC · page 2 of 2}
+
+% ==================== 08 Progress ====================
+\portrait
+\phead{08 · Progress report and contribution}
+\ptitle{Progress report and contribution}
+\lead{Status on 13 Dec 2026, ten days before the Week 12 rehearsal. Contribution figures are from 30 Dec.}
+\vspace{4pt}
+\colorbox{panel}{\begin{minipage}{0.46\linewidth}\footnotesize
+\dotline{Activities complete}{13 of 19}
+\dotline{Milestones reached}{4 of 6}
+\dotline{Rehearsal forecast}{23 Dec, on plan}
+\dotline{Hours planned to date}{415 h}
+\dotline{Hours actual to date}{494 h, +19 \%}
+\dotline{Forecast at completion}{527 h against 450 h}
+\end{minipage}}\hfill
+\begin{minipage}{0.48\linewidth}\footnotesize
+We are on time but over on hours. The date held because we fast-tracked the engine and integration and the whole team joined the integration week. The cost was hours: live store data alone took 118 h against 75 because of store blocking. The remaining 33 h are bug fixing, the Google Sign-In config, acceptance and rehearsal.
+\note{Not delivered from the Phase 1 MVP: push alerts (CR-3). Added beyond it: PC builder, AI assistant, camera scanner, GPS delivery pricing and, after 13 Dec, comparison, cart splitting, saved builds, phone and biometric sign-in.}
+\end{minipage}
+\h{Milestones: planned against reached}
+{\footnotesize
+\begin{tabularx}{\linewidth}{@{}l Y r r r l@{}}
+ID & Milestone & Planned & Actual or forecast & Variance & Status\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+M1 & Phase 1 brief presented & \mono 11 Nov & \mono 11 Nov & on plan & \Reached\\\midrule
+M2 & Cloud backend live & \mono 19 Nov & \mono 8 Dec & \late{+19 d} & \Reached\\\midrule
+M3 & Live prices from Egyptian stores & \mono 25 Nov & \mono 8 Dec & \late{+13 d} & \Reached\\\midrule
+M4 & All MVP features merged & \mono 13 Dec & \mono 8 Dec & {\color{good}$-$5 d} & \Reached\\\midrule
+M5 & Customer acceptance sign-off & \mono 20 Dec & \mono 20 Dec & on plan & \Fcast\\\midrule
+M6 & Week 12 rehearsal & \mono 23 Dec & \mono 23 Dec & on plan & \Fcast\\\bottomrule
+\end{tabularx}}
+\h{Hours by activity: actual / planned}
+\begin{tikzpicture}[x=1.0mm,y=-4.1mm,font=\scriptsize]
+% 1 h = 1 mm
+\foreach \h in {0,20,...,120}{\draw[rule] (55+\h,-0.5)--(55+\h,16.6); \node[soft] at (55+\h,17.1) {\mono\h\,h};}
+\foreach \i/\id/\name/\a/\p/\c in {
+0/C/Requirements and MVP backlog/12/15/soft,
+1/Q/{Phase 2 plan, risk log and report}/18/15/soft,
+2/D/UI design system and screen designs/38/30/soft,
+3/E/Live store data from Egyptian stores/118/75/verm,
+4/F/{Product matching, fee and price engine}/44/40/soft,
+5/G/Cloud backend: database and accounts/36/30/soft,
+6/H/Flutter screens and navigation/64/55/verm,
+7/K/{Google APIs: Sign-In, Gemini, Maps}/14/15/soft,
+8/N/{Responsive layout, dark mode, Arabic RTL}/26/20/soft,
+9/I/App state and integration/34/30/soft,
+10/J/AI assistant and AI product scanner/28/30/soft,
+11/L/Camera scanner and GPS delivery/18/20/soft,
+12/M/Price alerts and watchlist/10/15/soft,
+13/O/Automated tests and device testing/22/25/soft,
+14/P/Bug fixing and stabilisation/12/25/soft,
+15/S/Customer acceptance test/0/5/soft,
+16/R/Rehearsal and live-demo preparation/0/5/soft}{
+ \node[anchor=west] at (0,\i) {{\mono\color{soft}\id}\enspace\name};
+ \fill[plan] (55,\i-0.33) rectangle (55+\p,\i);
+ \fill[teal] (55,\i) rectangle (55+\a,\i+0.33);
+ \node[anchor=west,text=\c] at ({56+max(\a,\p)},\i) {\mono\a/\p};}
+\end{tikzpicture}
+\note{Grey is the planned hours, colour the actual hours to 13 Dec. Planned hours are the baseline of 12 h a week per member for 7.5 weeks; actual hours are each member's own weekly log. Per-member hours are in the contribution table.}
+\pfoot{Progress Report Contribution · page 1 of 2}
+
+\portrait
+\phead{08 · Progress report and contribution}
+\h{Key issues and decisions}
+{\footnotesize
+\begin{tabularx}{\linewidth}{@{}l L{13mm} L{48mm} Y L{38mm}@{}}
+ID & Date & Issue & Decision & Effect\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+D1 & 12 Nov & Team went from six to five; the 540 h plan no longer fits & Re-baselined to 450 h, nice-to-haves cut first & Plan stays achievable\\\midrule
+D2 & 18 Nov & Repo held generated platform folders and a throwaway prototype & Cleared it; only source we write is tracked & Clean history for marking\\\midrule
+D3 & 25 Nov & Stores block server scrapers and hosting costs money & Fetch prices on the phone with a WebView fallback (CR-2) & R1, R6 handled; E slipped 13 days\\\midrule
+D4 & 26 Nov & E is late and on the critical path & Fast-track: build F and I alongside E, not after it & Rehearsal date held\\\midrule
+D5 & 1 Dec & Almost every commit was Mohamed's & Split code into owned folders; each member commits their part & All five commit from 2 Dec\\\midrule
+D6 & 2 Dec & Firebase needs a second service for the database rules we want & Supabase for database, auth and functions (CR-1) & One free backend, RLS on every table\\\midrule
+D7 & 5 Dec & AI key cannot ship in the app; Claude has no free tier for us & Edge Function proxy; Gemini Flash-Lite & EGP 0, key never in the repo\\\midrule
+D8 & 8 Dec & Push and WhatsApp alerts need paid services & Keep in-app alerts and watchlist; defer push (CR-3) & MVP alert journey works in-app\\\midrule
+D9 & 8 Dec & Tests were in tests/, which Flutter does not run & Moved to test/ & 101 cases run by flutter test\\\bottomrule
+\end{tabularx}}
+\h{Contribution: who built which part}
+{\footnotesize
+\begin{tabularx}{\linewidth}{@{}L{34mm} L{16mm} Y r r r r@{}}
+Member & Role & Built and owns & Commits & \shortstack[r]{Lines\\now} & \shortstack[r]{Hours\\plan} & \shortstack[r]{Hours\\actual}\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+\textbf{Mohamed Rabiea}\newline{\mono\tiny mohrabiea2252008-ctrl} & Team lead and project manager & Live price engine, product matching, PC-builder rules, price insight, data layer, Supabase schema and AI Edge Function & 44 & 7,811 & 90 & 128\\\midrule
+\textbf{Mahmoud Hawk}\newline{\mono\tiny mahmoudhawk59-byte} & Product lead & App state, PC-build state, Arabic and English strings, AI client and AI tools, Supabase auth, biometric lock, comparison state & 3 & 4,190 & 90 & 86\\\midrule
+\textbf{Omar Afifi}\newline{\mono\tiny anomaran2107-crypto} & UI developer & All app screens: login, search, PC builder, alerts, deals, AI assistant, camera scanner, sources, welcome, comparison, phone sign-in, unlock, cart splitting, saved builds & 3 & 6,868 & 90 & 100\\\midrule
+\textbf{Youssef Naser (Jo)}\newline{\mono\tiny 89i49b2jgb-tech} & QA lead & Test suite (39 files, 356 cases), light and dark theme, home hero, intro animation & 4 & 11,989 & 90 & 98\\\midrule
+\textbf{Ahmed Shalkamy}\newline{\mono\tiny ahmed777-shal} & Front-end and device features & Shared widgets, product page, GPS location and delivery region, nearest store with Google Maps, WhatsApp share, sorting and filtering, legal sheet & 3 & 5,251 & 90 & 82\\\midrule
+\textbf{Team} & & & \textbf{57} & \textbf{36,109} & \textbf{450} & \textbf{494}\\\bottomrule
+\end{tabularx}}
+\note{Commits and lines come from git log and git blame on main, 30 Dec; hours are the weekly logs to 13 Dec. Lines now counts lines each member last changed in lib/, test/ and supabase/; it is a fairer measure than commits here, because 26 of Mohamed's 44 commits only deleted old files while restructuring the repo (D2, D5). Youssef's total includes 8,744 lines of tests.}
+\pfoot{Progress Report Contribution · page 2 of 2}
+
+% ==================== 09 Run sheet ====================
+\portrait
+\phead{09 · Presentation run sheet}
+\ptitle{Ten-minute run sheet}
+\lead{The essentials come first: the problem and a working demo in the first three minutes, then the plan against what happened. Every member presents the part they built.}
+{\footnotesize
+\begin{tabularx}{\linewidth}{@{}r r L{18mm} Y@{}}
+Start & End & Speaker & Content\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+\mono 0:00 & \mono 0:45 & Mohamed & The problem and the answer in one line: the listed price is not what you pay. Show one product, two totals\\\midrule
+\mono 0:45 & \mono 2:45 & Omar & Live demo, main journey: search an RTX 4060 → pick InstaPay → final price ranked across stores → set an alert\\\midrule
+\mono 2:45 & \mono 3:45 & Hawk & Sa3ar AI: ask for a gaming PC on a budget; explain the Supabase function that keeps the key off the phone\\\midrule
+\mono 3:45 & \mono 4:45 & Ahmed & GPS delivery region and nearest store in Google Maps; flip to dark mode and Arabic\\\midrule
+\mono 4:45 & \mono 5:30 & Omar & Camera scanner: photograph a product box, land on its cheapest price\\\midrule
+\mono 5:30 & \mono 6:30 & Youssef & Quality: 356 automated test cases, what they caught, device testing\\\midrule
+\mono 6:30 & \mono 8:00 & Mohamed & Plan against actual: Gantt, critical path of 56 days, PERT, the 13-day slip on E and how the date held\\\midrule
+\mono 8:00 & \mono 8:45 & Hawk & Risk log: R1 store blocking and R8 AI quota, what happened and what we did\\\midrule
+\mono 8:45 & \mono 9:30 & Youssef & Agile increments and the acceptance plan with our customer\\\midrule
+\mono 9:30 & \mono 9:50 & Ahmed & Contribution table and close. Ten seconds spare\\\bottomrule
+\end{tabularx}}
+\vspace{4pt}
+
+\begin{minipage}[t]{0.485\linewidth}\footnotesize
+\h{Rehearsal plan}
+\begin{itemize}
+\item Two full runs with a phone timer on 21 and 22 Dec; cut anything that pushes past 9:50
+\item Hand-offs rehearsed: next speaker stands before the last sentence
+\item One phone drives the demo, mirrored; a second phone is logged in as backup
+\item Prices warmed 10 minutes before the slot; hotspot ready; 60-second screen recording as last resort (R13)
+\end{itemize}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.485\linewidth}\footnotesize
+\h{Audience duty}
+All five attend every team's slot for the whole session, phones away. Each of us brings one question per team, and Hawk keeps a list of ideas worth borrowing for the final.
+\end{minipage}
+\h{Questions we expect}
+{\footnotesize
+\begin{tabularx}{\linewidth}{@{}Y L{18mm} Y@{}}
+Question & Who & Short answer\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}
+Why not scrape on a server like you planned? & Mohamed & Cost and blocking: D3, R1, R6\\\midrule
+How do you match the same product across stores? & Mohamed & Title clean-up, spec extraction, tests in extract\_test\\\midrule
+Where is the AI key? & Hawk & Supabase secret behind the ai Edge Function\\\midrule
+What does row-level security do here? & Hawk & Each user reads and writes only their own rows\\\midrule
+How is the final price calculated? & Ahmed & Base + payment fee + delivery to your governorate $-$ cashback\\\midrule
+Why do commits show mostly Mohamed? & Mohamed & Restructure uploads before D5; see lines-now column\\\midrule
+What is still not working? & Youssef & Push alerts deferred; Google Sign-In config due 16 Dec\\\bottomrule
+\end{tabularx}}
+\pfoot{Presentation Run Sheet · page 1 of 1}
+
+% ==================== 10 Mobile Programming ====================
+\newcommand{\Ready}{\pill{good!12}{good}{Ready}}
+\newcommand{\Action}{\pill{verm!10}{verm}{Action}}
+\newcommand{\evtab}{\begin{tabularx}{\linewidth}{@{}L{26mm} r Y L{46mm} L{18mm} L{34mm} L{30mm}@{}}
+Criterion & Marks & What works & Code & Built by & Demo moment & Status\\\arrayrulecolor{ink}\midrule\arrayrulecolor{rule}}
+\landscapepage
+\phead{10 · Mobile Programming evidence}
+\ptitle{Mobile Programming: rubric to evidence}
+\lead{Each line of the Week 12 rubric, what is built for it, where the code is, who built it and the moment in the demo that proves it. Marks are for working features, so every line has a live demo step.}
+{\scriptsize
+\evtab
+\textbf{Flutter app and core features} & 20 & 33 web stores plus 5 dedicated sources, final-price breakdown, payment-method choice, product page with every store ranked, alerts, PC builder, deals, comparison, cart splitting & engine/core.dart, engine/live.dart, screens/search\_screen.dart & Mohamed, Omar & Search → InstaPay → ranked totals → alert & \Ready\\\midrule
+\textbf{AI integration} & 15 & Sa3ar AI chat that searches the live catalog and builds PCs with tools; camera scanner identifies a product from a photo & core/ai.dart, core/ai\_tools.dart, screens/assistant\_screen.dart, supabase/functions/ai & Hawk, Omar, Mohamed & Ask for a PC within a budget & \Action\newline Ready; watch quota (R8)\\\midrule
+\textbf{Google APIs} & 10 & Gemini API behind the Edge Function; Google Sign-In into Supabase; Google Maps searches for nearest branches & functions/ai/index.ts, core/cloud.dart, widgets/near\_store.dart & Hawk, Ahmed & Sign in with Google, then open Maps & \Action\newline Set Google client ID by 16 Dec (R12)\\\midrule
+\textbf{Supabase} & 15 & Email, Google and phone auth (phone needs SMS switched on), watchlist, price history and scan tables with row-level security, AI Edge Function & core/cloud.dart, data/sa3ar\_repository.dart, supabase/migrations & Mohamed, Hawk & Sign up, add to watchlist, show the row in Supabase & \Ready\\\midrule
+\textbf{Camera and GPS} & 10 & Camera or gallery photo → product match and price; GPS → governorate → delivery cost, nearest store and drive time & screens/scanner\_screen.dart, core/location.dart, widgets/delivery\_locator.dart & Omar, Ahmed & Scan a box; tap Delivery to you & \Ready\\\midrule
+\textbf{Responsive UI and dark mode} & 10 & Bottom bar on phones, navigation rail from 840 px; light, dark and system themes saved between launches; Arabic right-to-left & widgets/app\_scaffold.dart, core/theme.dart, main.dart & Youssef, Ahmed & Rotate the phone; switch theme and language & \Ready\\\midrule
+\textbf{Navigation and stability} & 10 & Tabs keep scroll position, depth transitions, readable error messages, guest mode when offline, 356 automated test cases & widgets/depth\_transition.dart, core/cloud.dart authMessage, test/ & Youssef, Omar & Turn data off mid-search & \Action\newline Run full suite on release build\\\midrule
+\textbf{Presentation and live demo} & 10 & Ten-minute run sheet, every member demos their own part, backup recording & Document 09 & All five & Whole talk & \Action\newline Two timed runs 21--22 Dec\\\bottomrule
+\end{tabularx}}
+\pfoot{Mobile Programming Evidence · page 1 of 1}
+
+\end{document}
